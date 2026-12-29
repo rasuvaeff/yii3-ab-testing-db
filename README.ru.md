@@ -8,30 +8,22 @@
 [![License](https://img.shields.io/packagist/l/rasuvaeff/yii3-ab-testing-db.svg)](LICENSE.md)
 [English version](README.md)
 
-Базовый провайдер экспериментов для A/B-тестирования в Yii3. Реализует интерфейс
-`ExperimentProvider` из `rasuvaeff/yii3-ab-testing` и читает конфигурацию
-экспериментов из таблицы БД одним запросом — благодаря этому эксперименты можно
-переключать и перевешивать в рантайме без деплоя.
+Эксперименты в таблице базы данных для
+[`rasuvaeff/yii3-ab-testing`](https://github.com/rasuvaeff/yii3-ab-testing): запуск,
+смена весов, таргетинг и остановка теста из консоли или из вашей админки, без выкладки.
+Вторая таблица может хранить вариант каждого вошедшего пользователя на всех его
+устройствах.
 
-> Используете AI-ассистента? В [llms.txt](llms.txt) — компактный API-справочник,
-> которым можно поделиться с моделью.
-> Проекты с Composer-плагином [llm/skills](https://github.com/roxblnfk/skills)
-> дополнительно получают agent skill этого пакета: он автоматически синкается в
-> `.agents/skills/` при установке.
-
-> **Сайт документации:** [rasuvaeff.github.io/yii3-ab-testing](https://rasuvaeff.github.io/yii3-ab-testing/)
-> охватывает всё семейство, включая
-> [матрицу интеграций](https://rasuvaeff.github.io/yii3-ab-testing/integration)
-> для сборки своей комбинации (на английском).
+> Используете ИИ-ассистента? В [llms.txt](llms.txt) — краткий справочник по API, который можно передать модели.
+> В проектах с Composer-плагином [llm/skills](https://github.com/roxblnfk/skills) при установке в `.agents/skills/` появляется и скилл пакета.
 
 ## Требования
 
-- PHP 8.3+
-- `rasuvaeff/yii3-ab-testing` ^1.6
-- `yiisoft/db` ^2.0
-- `yiisoft/db-migration` ^2.0 (поставляет миграцию таблицы)
-- реализация PSR-16 cache — транзитивно требуется `yiisoft/db` 2.0
-  (например `yiisoft/cache`)
+- PHP 8.3 – 8.6, 64-битный
+- `rasuvaeff/ab-testing` ^0.1
+- `yiisoft/db` ^2.0, `yiisoft/db-migration` ^2.1 и драйвер: SQLite, PostgreSQL,
+  MySQL или MariaDB
+- в приложении — `rasuvaeff/yii3-ab-testing` ^3.0
 
 ## Установка
 
@@ -39,281 +31,154 @@
 composer require rasuvaeff/yii3-ab-testing-db
 ```
 
-Обновляетесь с 2.x? См. [UPGRADE.md](UPGRADE.md).
-
-С config-plugin из Yii3 пакет автоматически биндит `ExperimentProvider` — **не**
-биндите `ExperimentProvider` в приложении или другом backend'е одновременно,
-иначе `yiisoft/config` сообщит об ошибке `Duplicate key`.
-
-## Схема базы данных
-
-Создайте таблицу `ab_experiments` (поправьте типы под вашу СУБД):
-
-```sql
-CREATE TABLE ab_experiments (
-    name             VARCHAR(190) PRIMARY KEY,
-    enabled          BOOLEAN      NOT NULL DEFAULT TRUE,
-    salt             VARCHAR(190) NOT NULL DEFAULT '',
-    fallback_variant VARCHAR(190) NOT NULL DEFAULT '',
-    variants         TEXT         NOT NULL,
-    targeting        TEXT         NULL,
-    state            VARCHAR(20)  NOT NULL DEFAULT 'running',
-    revision         INTEGER      NOT NULL DEFAULT 1,
-    created_at       VARCHAR(32)  NOT NULL,
-    updated_at       VARCHAR(32)  NOT NULL
-);
-```
-
-| Колонка | Тип | По умолчанию | Описание |
-|---|---|---|---|
-| `name` | `VARCHAR(190)` PK | — | Имя эксперимента (regex из ядра: `/^[a-z][a-z0-9_-]*\z/`) |
-| `enabled` | `BOOLEAN` | `true` | Отключённый эксперимент возвращает fallback-вариант |
-| `salt` | `VARCHAR(190)` | `''` | Пустая строка откатывается к имени эксперимента |
-| `fallback_variant` | `VARCHAR(190)` | `''` | Должен совпадать с одним из ключей в `variants` |
-| `variants` | `JSON`/`TEXT` | — | JSON-объект `{"variant": weight}`, веса — неотрицательные целые |
-| `targeting` | nullable `JSON`/`TEXT` | `null` | Targeting rule в формате общего core codec registry |
-| `state` | `VARCHAR(20)` | `running` | `draft`, `running`, `paused`, `completed` или `archived` |
-| `revision` | `INTEGER` | `1` | Версия optimistic locking; растёт после каждой записи. **Обязателен с 3.0** — без него у эксперимента нет идентичности конфигурации |
-| `created_at`, `updated_at` | `VARCHAR(32)` | — | Operational timestamps в UTC |
-| `starts_at`, `ends_at` | `VARCHAR(32)` nullable | `null` | Планируемое окно запуска; `null` — не запланировано |
-
-Поле `variants` в строке выглядит как `{"control":50,"green":50}`. Сумма весов
-должна быть больше нуля, а `fallback_variant` обязан совпадать с одним из ключей
-— иначе строка отбрасывается с `InvalidExperimentRowException`.
-
-На `variants` и `targeting` нет `DEFAULT`: MySQL отвергает литеральный default
-на TEXT-колонке с ошибкой 1101, да и само значение недостижимо: репозиторий
-всегда пишет `variants`, а `NULL` и так — неявный default nullable-колонки.
-
-`enabled` читается без typecasting'а драйвера, поэтому принимается как
-нативный boolean, как int или как одно из `''`, `0`/`1`, `"\x00"`/`"\x01"`,
-`f`/`t`, `false`/`true`, `n`/`y`, `no`/`yes`, `off`/`on` (без учёта регистра).
-Всё остальное отбрасывается с `InvalidExperimentRowException`, а не угадывается:
-нераспознанное представление *false* не должно читаться как *true* и тихо
-включать эксперимент обратно.
-
-### Миграция
-
-Регистрируйте поставляемую миграцию **по namespace** — без путей в `vendor/`:
+Подключите миграции и создайте таблицы:
 
 ```php
-// config/common/di/migration.php
-use Yiisoft\Db\Migration\Service\MigrationService;
-
+// config/common/params.php
 return [
-    MigrationService::class => [
-        'setSourceNamespaces()' => [[
-            'App\\Migration',
-            'Rasuvaeff\\Yii3AbTestingDb\\Migration',
-        ]],
+    'yiisoft/db-migration' => [
+        'sourceNamespaces' => ['Rasuvaeff\\Yii3AbTestingDb\\Migration'],
     ],
 ];
 ```
 
 ```bash
 ./yii migrate:up
-./yii migrate:down --limit=1
 ```
 
-`yiisoft/db-migration` строит каждую миграцию через `Injector::make()`,
-поэтому она получает value object'ы имени таблицы из контейнера так же, как и
-провайдеры — никакой ручной проводки сверх `setSourceNamespaces()` выше не
-нужно.
-
-Имя таблицы задаётся в params — то же значение получают и миграция, и
-`DbExperimentProvider`:
-
-```php
-// config/common/params.php
-'rasuvaeff/yii3-ab-testing-db' => [
-    'table' => 'my_ab_experiments',
-    'table_prefix' => '',   // добавляется перед `table`; например 'rsv_' → rsv_my_ab_experiments
-    'assignments_table' => 'ab_assignments', // необязательно; также получает `table_prefix`
-],
-```
-
-Все поставляемые миграции получают настроенные имена таблиц экспериментов и
-назначений. Префикс применяется к обеим таблицам, поэтому `CREATE` и
-последующий `ALTER` не разойдутся, а таблица назначений не пересечётся с
-таблицами приложения.
-
-> **Обновление существующей установки.** Operational control plane
-> (`ExperimentRepository` и console-команды) требует колонок `state`,
-> `revision`, `created_at` и `updated_at`, которые добавляет
-> `M260731000000AddOperationalFieldsToAbExperiments`. Выполните
-> `./yii migrate:up` перед их использованием; `DbExperimentProvider` продолжает
-> читать ещё не мигрированную таблицу. Миграция аддитивная: существующие строки
-> получают `revision = 1`, epoch-таймстемпы и `state = paused` при `enabled`
-> false, иначе `running`. Данные назначения не меняются.
-
-> **Не настраивайте миграцию через DI-контейнер.**
-> `M...::class => ['__construct()' => ['table' => ...]]` не работает: миграцию
-> создаёт `Injector::make()`, который резолвит аргументы по типу и никогда не
-> читает определение контейнера по имени класса самой миграции. Хуже того,
-> добавление такого определения роняет контейнер на этапе сборки в **каждом**
-> запросе, потому что класс не автозагружается, пока его не подключит раннер
-> миграций. Этот рецепт был описан в 1.x и никогда не работал.
+Пакет связывает `ExperimentProvider`. Если вы связывали его сами, уберите эту строку.
 
 ## Использование
 
-### Базовый DB-провайдер
-
-```php
-use Rasuvaeff\Yii3AbTesting\AbTesting;
-use Rasuvaeff\Yii3AbTesting\WeightedHashAssignmentStrategy;
-use Rasuvaeff\Yii3AbTestingDb\DbExperimentProvider;
-
-$provider = new DbExperimentProvider(
-    db: $connection,            // yiisoft/db ConnectionInterface
-    table: 'ab_experiments',    // optional, default is 'ab_experiments'
-);
-
-$ab = new AbTesting(provider: $provider, strategy: new WeightedHashAssignmentStrategy());
-
-if ($ab->is(experiment: 'checkout-button', variant: 'green', subjectId: (string) $userId)) {
-    // green variant
-}
-```
-
-### С PSR-16 кэшированием
-
-`getExperiments()` выполняется при каждой сборке реестра (на каждый запрос).
-Yii config-plugin по умолчанию добавляет `CachedExperimentProvider` с TTL 60
-секунд; явный конструктор ниже нужен при ручной проводке провайдера:
-
-```php
-use Rasuvaeff\Yii3AbTestingDb\CachedExperimentProvider;
-
-$cached = new CachedExperimentProvider(
-    inner: $provider,
-    cache: $psr16Cache,         // PSR-16 CacheInterface
-    ttl: 60,                    // seconds
-    namespace: null,            // optional identity tenant/connection
-);
-
-$ab = new AbTesting(provider: $cached, strategy: new WeightedHashAssignmentStrategy());
-```
-
-Чтобы отключить декоратор config-plugin, задайте `cache.enabled` равным `false`
-в params `rasuvaeff/yii3-ab-testing-db`. Записи через repository инвалидируют
-кэш после успешного commit.
-
-Default cache namespace включает имя таблицы `DbExperimentProvider`, поэтому
-провайдеры разных таблиц не читают реестры друг друга. Если tenant-ы или
-connection используют одинаковое имя таблицы и общий cache backend, задайте
-разный непустой `namespace` (или `cache.namespace` в Yii params). Массив из cache
-принимается, только если каждый строковый ключ совпадает с `Experiment::name`, а
-каждое значение является `Experiment`; невалидный payload заменяется данными
-inner provider.
-
-### Очистка кэша
-
-```php
-$cached->clear();               // removes cached experiments, next call reloads from DB
-```
-
-### Operational repository
-
-Config-plugin также биндит `ExperimentRepository`. Записи транзакционны,
-атомарно увеличивают `revision` и инвалидируют настроенный кэш только после
-успешного commit:
-
-```php
-use Rasuvaeff\Yii3AbTesting\Experiment;
-use Rasuvaeff\Yii3AbTestingDb\ExperimentRepository;
-use Rasuvaeff\Yii3AbTestingDb\ExperimentState;
-
-/** @var ExperimentRepository $repository */
-$record = $repository->create(
-    experiment: new Experiment(
-        name: 'checkout-button',
-        enabled: false,
-        salt: 'checkout-v1',
-        fallbackVariant: 'control',
-        variants: ['control' => 50, 'green' => 50],
-    ),
-    state: ExperimentState::Draft,
-);
-
-$record = $repository->enable(
-    name: 'checkout-button',
-    expectedRevision: $record->revision,
-);
-$record = $repository->reweight(
-    name: 'checkout-button',
-    variants: ['control' => 10, 'green' => 90],
-    expectedRevision: $record->revision,
-);
-```
-
-Устаревшая revision даёт `RevisionConflictException`, отсутствующее имя —
-`ExperimentNotFoundException`. `archive()` выключает эксперимент, но сохраняет
-его имя и историю revisions. Runtime-эксперимент получает
-`configurationId = "db:<revision>"`, поэтому exposure deduplication и sticky
-assignments не смешивают разные определения.
-
-### Консольное управление
+### Из консоли
 
 ```bash
-./yii ab-testing:validate
+./yii ab-testing:create checkout '{"control":50,"green":50}' control
+./yii ab-testing:enable checkout
+./yii ab-testing:reweight checkout '{"control":20,"green":80}'
+./yii ab-testing:target checkout '{"type":"attribute","attribute":"device","value":"phone"}'
+./yii ab-testing:target checkout everyone
 ./yii ab-testing:list
-./yii ab-testing:create checkout-button '{"control":50,"green":50}' control --salt=checkout-v1
-./yii ab-testing:enable checkout-button 1
-./yii ab-testing:reweight checkout-button '{"control":10,"green":90}' 2
-./yii ab-testing:disable checkout-button 3
+./yii ab-testing:disable checkout
 ```
 
-Revision обязательна для мутирующих команд, чтобы один оператор не мог незаметно
-перезаписать изменение другого.
-
-## API reference
-
-| Класс | Описание |
+| Команда | Что делает |
 |---|---|
-| `DbExperimentProvider` | Читает все эксперименты из БД одним `SELECT *` |
-| `CachedExperimentProvider` | PSR-16 декоратор, кэширует весь набор экспериментов с TTL |
-| `ExperimentRepository` | Контракт создания, изменения и lifecycle экспериментов |
-| `DbExperimentRepository` | Транзакционная DB-реализация с optimistic locking |
-| `ExperimentRecord` | Runtime experiment вместе со state, revision и timestamps |
-| `ExperimentState` | Lifecycle enum: draft/running/paused/completed/archived |
-| `LastKnownGoodExperimentProvider` | Opt-in декоратор: отдаёт последнее удачное чтение при недоступности источника и логирует каждый fallback; `hasLastKnownGood()` показывает наличие резерва, `servedStaleOnLastRead()` — статус последнего чтения |
-| `DbAssignmentStore` | Серверное закрепление варианта, ключ — субъект, а не браузер |
-| `ExperimentSchedule` | Планируемое окно запуска; только планирование, на назначение не влияет |
-| `AbExperimentsTableName`, `AbAssignmentsTableName` | Имена таблиц как типы, чтобы миграции настраивались через `Injector` |
-| `InvalidExperimentRowException` | Бросается, когда строка БД имеет невалидную структуру или порождает невалидный эксперимент |
+| `ab-testing:create <имя> <веса> <запасной вариант>` | Создаёт черновик. `--run` запускает сразу, `--targeting` и `--salt` — как в ядре |
+| `ab-testing:enable <имя> [ревизия]` | Запускает тест |
+| `ab-testing:disable <имя> [ревизия]` | Все видят запасной вариант |
+| `ab-testing:reweight <имя> <веса> [ревизия]` | Новые веса. Кто уже получил вариант, сохраняет его, пока вес варианта больше нуля |
+| `ab-testing:target <имя> <правило> [ревизия]` | Кто участвует; `everyone` убирает правило |
+| `ab-testing:list` | Все эксперименты |
+
+Каждое изменение увеличивает ревизию. Передайте ту, которую видели, и команда откажет,
+если эксперимент с тех пор изменили.
+
+Новые веса начинают в отчёте новый счёт: посетителей, распределённых при разных весах,
+сравнивать нельзя.
+
+### Из кода
+
+```php
+use Rasuvaeff\AbTesting\Experiment;
+use Rasuvaeff\Yii3AbTestingDb\DbExperimentRepository;
+
+$record = $experiments->create(new Experiment(
+    name: 'checkout',
+    variants: ['control' => 50, 'green' => 50],
+    fallbackVariant: 'control',
+    enabled: false, // черновик
+));
+
+$record = $experiments->enable('checkout', expectedRevision: $record->revision);
+```
+
+| Метод `DbExperimentRepository` | Ответ |
+|---|---|
+| `create($experiment)` | `ExperimentRecord`. Бросает `ExperimentAlreadyExistsException` |
+| `update($experiment, $expectedRevision)` | Заменяет описание целиком |
+| `enable()`, `disable()`, `reweight()`, `target()` | Меняют что-то одно. Без `expectedRevision` изменение применяется к тому, что есть |
+| `get($name)`, `list()` | Записи, всегда мимо кэша |
+| `getExperiments()` | То, что читает приложение, через кэш |
+
+Изменение несуществующего эксперимента бросает `ExperimentNotFoundException`, старая
+ревизия — `RevisionConflictException`. В `ExperimentRecord` лежат `experiment`,
+`state` (`draft`, `running`, `stopped`) и `revision`.
+
+### Один вариант на всех устройствах
+
+По умолчанию вариант хранится в подписанной cookie браузера. Чтобы хранить его за
+пользователем, свяжите хранилище и скажите middleware, кто вошёл:
+
+```php
+// config/common/di/ab-testing.php
+use Rasuvaeff\AbTesting\Storage\AssignmentStore;
+use Rasuvaeff\AbTesting\Web\UserIdProvider;
+use Rasuvaeff\Yii3AbTestingDb\DbAssignmentStore;
+
+return [
+    AssignmentStore::class => DbAssignmentStore::class,
+    UserIdProvider::class => CurrentUserId::class, // ваш класс
+];
+```
+
+Цена — запрос на каждый эксперимент страницы и строка на каждого участника, включая
+гостей. Сами строки не удаляются: когда тест закончен, вызовите
+`deleteExperiment($name)`.
+
+### Параметры
+
+| Параметр | По умолчанию | Что значит |
+|---|---|---|
+| `table_prefix` | `''` | Ставится перед обоими именами |
+| `table` | `ab_experiments` | Описания экспериментов |
+| `assignments_table` | `ab_assignments` | Закреплённые варианты |
+| `cache_ttl` | `60` | Секунды в PSR-16-кэше приложения. `0` — читать таблицу на каждый запрос |
+| `cache_key` | `null` | Задайте, если две базы делят один кэш |
+
+Миграции берут имена отсюда же. Изменение через репозиторий или команду сразу
+сбрасывает кэш на всех серверах, которые его делят; строка, исправленная руками, видна
+через `cache_ttl`. Если кэш не отвечает, это не ошибка: читается таблица.
+
+### Таблицы
+
+`ab_experiments`: `name`, `state`, `variants` и `targeting` (JSON текстом),
+`fallback_variant`, `salt`, `revision`, `created_at`, `updated_at`.
+`ab_assignments`: `experiment`, `subject_id`, `variant`, `salt_fingerprint`,
+`allocation_id`, `stored_at`. Время — текст в UTC, одинаковый на всех серверах.
+Миграции — `M261229000000CreateAbExperiments` и `M261229000001CreateAbAssignments`.
+
+Строка, исправленная руками с ошибкой, бросает `InvalidExperimentException`: тест,
+который незаметно идёт с другими весами, хуже.
 
 ## Безопасность
 
-- Хэширование назначения, обработка fallback'а, логика forced/disabled остаются
-  в ядерном пакете — DB-адаптер является только источником конфигурации.
-- Невалидные данные строки (отсутствующие колонки, некорректный
-  `variants`/`targeting` JSON, неверные типы, нестроковые environment values,
-  пустые `and`/`or`, невалидные вложенные rules, отрицательные веса, невалидное
-  имя эксперимента, неизвестный fallback, нулевая сумма весов) бросают
-  `InvalidExperimentRowException` вместо молчаливого искажения назначения.
-  Ошибки валидации ядра оборачиваются, поэтому вызывающему коду нужно ловить
-  только один тип исключения.
-- SQL-инъекций нет: имя таблицы квотируется через quoter `yiisoft/db`.
-- **Перевешивание сдвигает бакеты.** Переключение `enabled` безопасно
-  (kill switch). Изменение весов или набора вариантов сдвигает границы
-  бакетов и перетасовывает субъектов — используйте sticky-назначение из
-  `yii3-ab-testing-web`, чтобы зафиксировать субъектов при таких изменениях.
-- Repository-команды используют bound values и проверенное имя таблицы. Никогда
-  не собирайте write SQL из аргументов команды.
+- Консольные команды и `DbExperimentRepository` не проверяют права: поставьте перед
+  ними свой контроль доступа.
+- В `ab_assignments` лежат идентификаторы пользователей.
+  `DbAssignmentStore::forget($subjectId)` удаляет строки одного человека.
+- Значения передаются связанными параметрами; имена таблиц проверяются при чтении
+  параметров.
 
 ## Примеры
 
-См. [examples/](examples/) — запускаемые скрипты.
+См. [examples/](examples/README.md).
 
 ## Разработка
 
 ```bash
-composer build          # full gate: validate + normalize + cs + psalm + test
-composer cs:fix         # auto-fix code style
-composer psalm          # static analysis
-composer test           # run tests
-vendor/bin/testo --suite=Integration
+make install
+make build
+make cs-fix
+make psalm
+make test
+make mutation
+make release-check
 ```
+
+Тесты идут на SQLite. Задайте `AB_TESTING_DB_DSN`, `AB_TESTING_DB_USER` и
+`AB_TESTING_DB_PASSWORD`, чтобы прогнать их на сервере; там они удаляют и создают свои
+таблицы.
 
 ## Лицензия
 
