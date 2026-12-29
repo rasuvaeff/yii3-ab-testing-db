@@ -4,27 +4,25 @@ declare(strict_types=1);
 
 namespace Rasuvaeff\Yii3AbTestingDb;
 
-use Rasuvaeff\Yii3AbTesting\Experiment;
+use DateTimeImmutable;
+use Rasuvaeff\AbTesting\Experiment;
 
 /**
- * Persisted operational metadata alongside the runtime experiment projection.
+ * An experiment as it is stored.
  *
  * @api
  */
 final readonly class ExperimentRecord
 {
+    /**
+     * @param int $revision grows with every change; give it back to the repository so that a
+     *     change made in between is not overwritten
+     */
     public function __construct(
         public Experiment $experiment,
         public ExperimentState $state,
         public int $revision,
-        public \DateTimeImmutable $createdAt,
-        public \DateTimeImmutable $updatedAt,
-        // Planning data, not a runtime input: the provider still reads the
-        // `enabled` flag, and a scheduler flips it based on this window.
-        public ExperimentSchedule $schedule = new ExperimentSchedule(),
-    ) {
-        if ($revision < 1) {
-            throw new \InvalidArgumentException('Experiment revision must be at least 1');
-        }
-    }
+        public DateTimeImmutable $createdAt,
+        public DateTimeImmutable $updatedAt,
+    ) {}
 }

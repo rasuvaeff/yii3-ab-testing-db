@@ -1,14 +1,13 @@
 {
     "name": "rasuvaeff/yii3-ab-testing-db",
-    "description": "Database-backed experiment provider for Yii3 A/B testing",
+    "description": "Experiments and assignments of rasuvaeff/ab-testing in the database of a Yii3 application",
     "license": "BSD-3-Clause",
     "type": "library",
     "keywords": [
         "ab-testing",
-        "experiment",
+        "a-b-test",
         "database",
-        "db",
-        "provider",
+        "experiment",
         "yii3"
     ],
     "authors": [
@@ -23,12 +22,11 @@
         "source": "https://github.com/rasuvaeff/yii3-ab-testing-db"
     },
     "require": {
-        "php": "8.3 - 8.5",
+        "php": "8.3 - 8.6",
         "ext-json": "*",
         "psr/clock": "^1.0",
-        "psr/log": "^3.0",
         "psr/simple-cache": "^3.0",
-        "rasuvaeff/yii3-ab-testing": "^2.0",
+        "rasuvaeff/ab-testing": "^0.1",
         "symfony/console": "^6.4 || ^7.0",
         "yiisoft/db": "^2.0",
         "yiisoft/db-migration": "^2.1"
@@ -38,19 +36,22 @@
         "friendsofphp/php-cs-fixer": "^3.95",
         "infection/infection": "^0.35",
         "maglnet/composer-require-checker": "^4.17",
+        "psr/container": "^2.0",
+        "rasuvaeff/property-testing-testo": "^1.4",
         "rasuvaeff/rector-named-literals": "^1.0",
-        "rasuvaeff/understudy-testo": "^1.0",
+        "rasuvaeff/yii3-ab-testing": "^3.0",
         "rector/rector": "^2.4",
         "roave/backward-compatibility-check": "^8.0",
         "testo/bridge-infection": "^0.1.6",
-        "testo/testo": "^0.10.25",
+        "testo/testo": "^0.10.62",
         "vimeo/psalm": "^7.0",
         "yiisoft/cache": "^3.2",
         "yiisoft/db-mysql": "^2.0",
         "yiisoft/db-pgsql": "^2.0",
         "yiisoft/db-sqlite": "^2.0",
+        "yiisoft/di": "^1.4",
         "yiisoft/injector": "^1.2",
-        "yiisoft/test-support": "^3.0"
+        "yiisoft/test-support": "^3.1"
     },
     "autoload": {
         "psr-4": {
@@ -85,6 +86,9 @@
         "sort-packages": true
     },
     "extra": {
+        "branch-alias": {
+            "dev-master": "4.x-dev"
+        },
         "config-plugin": {
             "di": "di.php",
             "params": "params.php"

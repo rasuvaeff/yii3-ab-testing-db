@@ -9,7 +9,7 @@ DOCKER_HOST := docker run --rm --network host -v "$(PWD)":/app -w /app
 PCOV_BOOTSTRAP := apk add --no-cache $$PHPIZE_DEPS >/dev/null && pecl install pcov >/dev/null && docker-php-ext-enable pcov
 
 .PHONY: bench build cs cs-fix psalm test mutation rector rector-fix install normalize require-checker \
-       test-coverage test-coverage-ci update-deps release-check bc-check audit-package
+       test-coverage test-coverage-ci update-deps release-check bc-check audit-package help
 
 install:
 	$(DOCKER) composer install --no-interaction --no-progress --prefer-dist
@@ -48,20 +48,23 @@ rector-fix:
 	$(DOCKER) composer rector:fix
 
 normalize:
-	$(DOCKER) sh -c 'git config --global --add safe.directory /app; composer normalize'
+	$(DOCKER) sh -c 'git config --global --add safe.directory /app && composer normalize'
 
 require-checker:
 	$(DOCKER) composer require-checker
 
 update-deps:
-	$(DOCKER) sh -c 'git config --global --add safe.directory /app; composer update -q; composer normalize'
+	$(DOCKER) sh -c 'git config --global --add safe.directory /app && composer update -q && composer normalize'
 
+# composer's release-check chain ends in bc-check, which shells out to git —
+# without safe.directory the container's git refuses the bind-mounted repo
+# ("dubious ownership") and the whole target dies with exit 128
 release-check:
-	$(DOCKER) composer release-check
+	$(DOCKER) sh -c 'git config --global --add safe.directory "*" && composer release-check'
 	$(MAKE) mutation
 
 bc-check:
-	$(DOCKER) sh -c 'git config --global --add safe.directory "*"; \
+	$(DOCKER) sh -c 'git config --global --add safe.directory "*" || exit 1; \
 	  LATEST=$$(git describe --tags --abbrev=0 2>/dev/null || true); \
 	  if [ -n "$$LATEST" ]; then \
 	    composer bc-check -- --from=$$LATEST; \
@@ -74,11 +77,12 @@ help:
 	@echo ""
 	@echo "Targets:"
 	@echo "  install          composer install"
+	@echo "  bench            run benchmarks (Benchmarks suite)"
 	@echo "  build            full gate (validate + normalize + cs + psalm + test)"
 	@echo "  cs               check code style (dry-run)"
 	@echo "  cs-fix           fix code style"
 	@echo "  psalm            static analysis"
-	@echo "  test             run testo"
+	@echo "  test             run testo (Unit suite)"
 	@echo "  test-coverage    run testo with coverage"
 	@echo "  test-coverage-ci run testo coverage for CI artifacts"
 	@echo "  mutation         mutation testing"

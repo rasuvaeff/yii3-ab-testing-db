@@ -4,55 +4,27 @@ declare(strict_types=1);
 
 namespace Rasuvaeff\Yii3AbTestingDb\Console;
 
-use Rasuvaeff\Yii3AbTestingDb\ExperimentRepository;
+use Rasuvaeff\Yii3AbTestingDb\ExperimentRecord;
 use Symfony\Component\Console\Attribute\AsCommand;
-use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputArgument;
 use Symfony\Component\Console\Input\InputInterface;
-use Symfony\Component\Console\Output\OutputInterface;
 
-/** @api */
-#[AsCommand(name: 'ab-testing:disable', description: 'Disable an experiment')]
-final class DisableExperimentCommand extends Command
+/**
+ * @api
+ */
+#[AsCommand(name: 'ab-testing:disable', description: 'Stop an experiment: everyone sees the fallback variant')]
+final class DisableExperimentCommand extends ExperimentCommand
 {
-    public function __construct(private readonly ExperimentRepository $repository)
-    {
-        parent::__construct();
-    }
-
     #[\Override]
     protected function configure(): void
     {
-        $this
-            ->addArgument('name', InputArgument::REQUIRED, 'Experiment name')
-            ->addArgument('revision', InputArgument::REQUIRED, 'Expected revision');
+        $this->addArgument('name', InputArgument::REQUIRED, 'Name of the experiment');
+        $this->addRevisionArgument();
     }
 
     #[\Override]
-    protected function execute(InputInterface $input, OutputInterface $output): int
+    protected function change(InputInterface $input): ExperimentRecord
     {
-        try {
-            $record = $this->repository->disable(
-                name: $this->stringArgument($input, 'name'),
-                expectedRevision: (int) $input->getArgument('revision'),
-            );
-        } catch (\Throwable $e) {
-            $output->writeln(sprintf('<error>%s</error>', $e->getMessage()));
-
-            return Command::FAILURE;
-        }
-
-        $output->writeln(sprintf('Disabled %s at revision %d', $record->experiment->name, $record->revision));
-
-        return Command::SUCCESS;
-    }
-
-    private function stringArgument(InputInterface $input, string $name): string
-    {
-        // getArguments() rather than getArgument(): psalm infers the declared
-        // string type for the latter, while an ArrayInput can pass any scalar.
-        $value = $input->getArguments()[$name] ?? null;
-
-        return \is_scalar($value) ? (string) $value : '';
+        return $this->experiments->disable($this->argument($input, 'name'), $this->revision($input));
     }
 }

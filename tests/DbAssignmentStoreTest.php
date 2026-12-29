@@ -4,27 +4,23 @@ declare(strict_types=1);
 
 namespace Rasuvaeff\Yii3AbTestingDb\Tests;
 
+use DateTimeImmutable;
+use Rasuvaeff\AbTesting\AbTesting;
+use Rasuvaeff\AbTesting\AssignmentSource;
+use Rasuvaeff\AbTesting\ConfigExperimentProvider;
+use Rasuvaeff\AbTesting\StoredAssignment;
 use Rasuvaeff\Yii3AbTestingDb\AbAssignmentsTableName;
 use Rasuvaeff\Yii3AbTestingDb\DbAssignmentStore;
-use Rasuvaeff\Yii3AbTestingDb\Migration\M260801000000CreateAbAssignmentsTable;
+use Rasuvaeff\Yii3AbTestingDb\Tests\Support\Database;
+use RuntimeException;
 use Testo\Assert;
 use Testo\Codecov\Covers;
-use Testo\Expect;
 use Testo\Lifecycle\BeforeTest;
 use Testo\Test;
-use Yiisoft\Db\Cache\SchemaCache;
 use Yiisoft\Db\Connection\ConnectionInterface;
-use Yiisoft\Db\Migration\Informer\NullMigrationInformer;
-use Yiisoft\Db\Migration\MigrationBuilder;
-use Yiisoft\Db\Sqlite\Connection as SqliteConnection;
-use Yiisoft\Db\Sqlite\Driver as SqliteDriver;
-use Yiisoft\Test\Support\SimpleCache\MemorySimpleCache;
+use Yiisoft\Db\Query\Query;
+use Yiisoft\Test\Support\Clock\StaticClock;
 
-/**
- * Runs against a real SQLite schema created by the shipped migration, because
- * the upsert and the composite primary key are exactly the parts a mocked
- * connection would not exercise.
- */
 #[Test]
 #[Covers(DbAssignmentStore::class)]
 final class DbAssignmentStoreTest
@@ -36,170 +32,153 @@ final class DbAssignmentStoreTest
     #[BeforeTest]
     public function setUp(): void
     {
-        $this->db = new SqliteConnection(
-            driver: new SqliteDriver(dsn: 'sqlite::memory:'),
-            schemaCache: new SchemaCache(psrCache: new MemorySimpleCache()),
-        );
-
-        (new M260801000000CreateAbAssignmentsTable())->up(
-            new MigrationBuilder($this->db, new NullMigrationInformer()),
-        );
-
-        $this->store = new DbAssignmentStore(db: $this->db);
+        $this->db = Database::migrated();
+        $this->store = new DbAssignmentStore($this->db);
     }
 
-    public function returnsNullWhenNothingIsStored(): void
+    public function keepsOneAssignmentPerSubjectAndExperiment(): void
     {
-        Assert::null($this->store->get('checkout', 'u1'));
-    }
+        $this->store->put('checkout', 'user-1', self::assignment('green'));
+        $this->store->put('checkout', 'user-2', self::assignment('control'));
+        $this->store->put('search', 'user-1', self::assignment('new'));
+        $this->store->put('checkout', 'user-1', new StoredAssignment('blue', 'fedcba9876543210', '0000000000000000'));
 
-    public function storesAndReadsBackAVariant(): void
-    {
-        $this->store->put('checkout', 'u1', 'green');
-
-        Assert::same($this->store->get('checkout', 'u1'), 'green');
-    }
-
-    public function keepsSubjectsApart(): void
-    {
-        $this->store->put('checkout', 'u1', 'green');
-        $this->store->put('checkout', 'u2', 'control');
-
-        Assert::same($this->store->get('checkout', 'u1'), 'green');
-        Assert::same($this->store->get('checkout', 'u2'), 'control');
-    }
-
-    public function keepsExperimentsApartForTheSameSubject(): void
-    {
-        $this->store->put('checkout', 'u1', 'green');
-        $this->store->put('pricing', 'u1', 'control');
-
-        Assert::same($this->store->get('checkout', 'u1'), 'green');
-        Assert::same($this->store->get('pricing', 'u1'), 'control');
+        Assert::equals($this->store->get('checkout', 'user-1'), new StoredAssignment('blue', 'fedcba9876543210', '0000000000000000'));
+        Assert::equals($this->store->get('checkout', 'user-2'), self::assignment('control'));
+        Assert::equals($this->store->get('search', 'user-1'), self::assignment('new'));
+        Assert::null($this->store->get('search', 'user-2'));
+        Assert::null($this->store->get('checkout', 'user-3'));
     }
 
     /**
-     * Writing twice must leave one row, not a duplicate-key error and not a
-     * second row: the write is an upsert precisely so concurrent requests for
-     * one subject converge.
+     * MySQL and MariaDB would take these for one subject under their default collation.
      */
-    public function repeatedWritesAreIdempotent(): void
+    public function subjectsAreToldApartByteForByte(): void
     {
-        $this->store->put('checkout', 'u1', 'green');
-        $this->store->put('checkout', 'u1', 'green');
+        $subjects = ['User-1', 'user-1', 'user-1 ', 'üser-1', 'user–1', str_repeat('я', 95)];
 
-        Assert::same($this->store->get('checkout', 'u1'), 'green');
-        Assert::same($this->rowCount(), 1);
+        foreach ($subjects as $number => $subject) {
+            $this->store->put('checkout', $subject, self::assignment('v' . $number));
+        }
+
+        foreach ($subjects as $number => $subject) {
+            Assert::same($this->store->get('checkout', $subject)?->variant, 'v' . $number);
+        }
+
+        Assert::same($this->store->forget('USER-1'), 0);
+        Assert::same($this->store->forget('user-1'), 1);
+        Assert::notNull($this->store->get('checkout', 'User-1'));
     }
 
-    public function reusesTheVariantForTheSameConfiguration(): void
+    public function aVisitorWhoSignsInKeepsTheVariants(): void
     {
-        $this->store->putForConfiguration('checkout', 'u1', 'green', 'rev-1');
+        $this->store->put('checkout', 'guest', self::assignment('green'));
+        $this->store->put('search', 'guest', self::assignment('new'));
+        $this->store->put('search', 'user-1', self::assignment('old'));
+        $this->store->put('delivery', 'other', self::assignment('fast'));
+        $this->store->transfer('guest', 'user-1');
 
-        Assert::same($this->store->getForConfiguration('checkout', 'u1', 'rev-1'), 'green');
+        Assert::equals($this->store->get('checkout', 'user-1'), self::assignment('green'));
+        // what the user had is not replaced
+        Assert::equals($this->store->get('search', 'user-1'), self::assignment('old'));
+        Assert::null($this->store->get('checkout', 'guest'));
+        Assert::null($this->store->get('search', 'guest'));
+        // someone else is not touched
+        Assert::notNull($this->store->get('delivery', 'other'));
+        Assert::null($this->store->get('delivery', 'user-1'));
+
+        // the page was opened twice
+        $this->store->transfer('guest', 'user-1');
+        Assert::equals($this->store->get('checkout', 'user-1'), self::assignment('green'));
+    }
+
+    public function aTransferToOneselfLosesNothing(): void
+    {
+        $this->store->put('checkout', 'user-1', self::assignment('green'));
+        $this->store->transfer('user-1', 'user-1');
+
+        Assert::notNull($this->store->get('checkout', 'user-1'));
     }
 
     /**
-     * The reason the configuration-aware variant exists: after a reweight the
-     * stored variant came from bucket boundaries that no longer exist, so it
-     * must not be reused.
+     * A conflict must not be a failed statement: PostgreSQL would refuse the rest of the
+     * transaction, and the sign-in with it.
      */
-    public function refusesTheVariantOfADifferentConfiguration(): void
+    public function aTransferWorksInsideATransactionAndGoesBackWithIt(): void
     {
-        $this->store->putForConfiguration('checkout', 'u1', 'green', 'rev-1');
-
-        Assert::null($this->store->getForConfiguration('checkout', 'u1', 'rev-2'));
-    }
-
-    public function anUnknownConfigurationMatchesOnlyAnUnknownOne(): void
-    {
-        $this->store->putForConfiguration('checkout', 'u1', 'green', null);
-
-        Assert::same($this->store->getForConfiguration('checkout', 'u1', null), 'green');
-        Assert::null($this->store->getForConfiguration('checkout', 'u1', 'rev-1'));
-    }
-
-    public function aNewConfigurationOverwritesTheStoredVariantInPlace(): void
-    {
-        $this->store->putForConfiguration('checkout', 'u1', 'green', 'rev-1');
-        $this->store->putForConfiguration('checkout', 'u1', 'control', 'rev-2');
-
-        Assert::same($this->store->getForConfiguration('checkout', 'u1', 'rev-2'), 'control');
-        Assert::null($this->store->getForConfiguration('checkout', 'u1', 'rev-1'));
-        Assert::same($this->rowCount(), 1);
-    }
-
-    public function theLegacyReadIgnoresConfiguration(): void
-    {
-        $this->store->putForConfiguration('checkout', 'u1', 'green', 'rev-1');
-
-        Assert::same($this->store->get('checkout', 'u1'), 'green');
-    }
-
-    public function forgetErasesEverySubjectRowAcrossExperiments(): void
-    {
-        $this->store->put('checkout', 'u1', 'green');
-        $this->store->put('pricing', 'u1', 'control');
-        $this->store->put('checkout', 'u2', 'green');
-
-        $removed = $this->store->forget('u1');
-
-        Assert::same($removed, 2);
-        Assert::null($this->store->get('checkout', 'u1'));
-        Assert::null($this->store->get('pricing', 'u1'));
-        Assert::same($this->store->get('checkout', 'u2'), 'green');
-    }
-
-    public function deleteExperimentDropsOnlyThatExperiment(): void
-    {
-        $this->store->put('checkout', 'u1', 'green');
-        $this->store->put('pricing', 'u1', 'control');
-
-        $removed = $this->store->deleteExperiment('checkout');
-
-        Assert::same($removed, 1);
-        Assert::null($this->store->get('checkout', 'u1'));
-        Assert::same($this->store->get('pricing', 'u1'), 'control');
-    }
-
-    public function honoursAConfiguredTableName(): void
-    {
-        (new M260801000000CreateAbAssignmentsTable(new AbAssignmentsTableName('custom_assignments')))->up(
-            new MigrationBuilder($this->db, new NullMigrationInformer()),
-        );
-        $store = new DbAssignmentStore(db: $this->db, table: 'custom_assignments');
-
-        $store->put('checkout', 'u1', 'green');
-
-        Assert::same($store->get('checkout', 'u1'), 'green');
-        // written to the configured table, not the default one
-        Assert::null($this->store->get('checkout', 'u1'));
-    }
-
-    public function rejectsAnInvalidTableName(): void
-    {
-        Expect::exception(\InvalidArgumentException::class)
-            ->withMessage('Invalid table name "bad name"');
-
-        new DbAssignmentStore(db: $this->db, table: 'bad name');
-    }
-
-    private function rowCount(): int
-    {
-        return (int) $this->db->createCommand('SELECT COUNT(*) FROM ab_assignments')->queryScalar();
-    }
-
-    public function readsNothingForAConfigurationWhenNoRowIsStored(): void
-    {
-        set_error_handler(static function (int $severity, string $message, string $file, int $line): never {
-            throw new \ErrorException($message, 0, $severity, $file, $line);
-        });
+        $this->store->put('checkout', 'guest', self::assignment('green'));
+        $this->store->put('checkout', 'user-1', self::assignment('control'));
+        $this->store->put('search', 'guest', self::assignment('new'));
 
         try {
-            Assert::null($this->store->getForConfiguration('checkout', 'subject-1', 'db:1'));
-            Assert::null($this->store->getForConfiguration('checkout', 'subject-1', null));
-        } finally {
-            restore_error_handler();
+            $this->db->transaction(function (): void {
+                $this->store->transfer('guest', 'user-1');
+                Assert::equals($this->store->get('checkout', 'user-1'), self::assignment('control'));
+                Assert::equals($this->store->get('search', 'user-1'), self::assignment('new'));
+
+                throw new RuntimeException('The sign-in has failed');
+            });
+        } catch (RuntimeException $failure) {
+            Assert::same($failure->getMessage(), 'The sign-in has failed');
         }
+
+        Assert::notNull($this->store->get('checkout', 'guest'));
+        Assert::null($this->store->get('search', 'user-1'));
+    }
+
+    public function forgetsASubjectOrAnExperiment(): void
+    {
+        foreach (['checkout', 'search'] as $experiment) {
+            $this->store->put($experiment, 'user-1', self::assignment('green'));
+            $this->store->put($experiment, 'user-2', self::assignment('green'));
+        }
+
+        Assert::same($this->store->forget('user-1'), 2);
+        Assert::null($this->store->get('checkout', 'user-1'));
+        Assert::same($this->store->deleteExperiment('checkout'), 1);
+        Assert::null($this->store->get('checkout', 'user-2'));
+        Assert::notNull($this->store->get('search', 'user-2'));
+    }
+
+    public function writesWhenItWasStored(): void
+    {
+        $store = new DbAssignmentStore($this->db, clock: new StaticClock(new DateTimeImmutable('2026-12-29 12:00:00.5 +03:00')));
+        $store->put('checkout', 'user-1', self::assignment('green'));
+
+        Assert::same((new Query($this->db))->select('stored_at')->from('ab_assignments')->scalar(), '2026-12-29 09:00:00.500000');
+    }
+
+    public function theTableIsTheOneOfItsName(): void
+    {
+        $this->db->createCommand('CREATE TABLE shop_assignments AS SELECT * FROM ab_assignments')->execute();
+        $this->db->createCommand('CREATE UNIQUE INDEX shop_assignments_uq ON shop_assignments (experiment, subject_id)')->execute();
+        $store = new DbAssignmentStore($this->db, new AbAssignmentsTableName('shop_assignments'));
+        $store->put('checkout', 'user-1', self::assignment('green'));
+
+        Assert::notNull($store->get('checkout', 'user-1'));
+        Assert::null($this->store->get('checkout', 'user-1'));
+    }
+
+    /**
+     * What the store is for: new weights move nobody who is already in.
+     */
+    public function aParticipantStaysWhenTheWeightsChange(): void
+    {
+        $abTesting = fn(int $control, int $green): AbTesting => new AbTesting(
+            experiments: new ConfigExperimentProvider([
+                'checkout' => ['variants' => ['control' => $control, 'green' => $green], 'fallbackVariant' => 'control'],
+            ]),
+            store: $this->store,
+        );
+        $before = $abTesting(0, 1)->assign('checkout', 'user-1');
+        $after = $abTesting(99, 1)->assign('checkout', 'user-1');
+
+        Assert::same([$before->variant, $after->variant], ['green', 'green']);
+        Assert::same($after->source, AssignmentSource::CarriedOver);
+    }
+
+    private static function assignment(string $variant): StoredAssignment
+    {
+        return new StoredAssignment($variant, '0123456789abcdef', 'aaaaaaaaaaaaaaaa');
     }
 }

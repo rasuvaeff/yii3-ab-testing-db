@@ -7,9 +7,9 @@ use PhpCsFixer\Finder;
 
 $finder = (new Finder())
     ->in([
-        __DIR__ . '/benchmarks',
         __DIR__ . '/src',
         __DIR__ . '/tests',
+        __DIR__ . '/examples',
     ]);
 
 return (new Config())

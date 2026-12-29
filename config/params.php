@@ -7,33 +7,28 @@ use Rasuvaeff\Yii3AbTestingDb\Console\DisableExperimentCommand;
 use Rasuvaeff\Yii3AbTestingDb\Console\EnableExperimentCommand;
 use Rasuvaeff\Yii3AbTestingDb\Console\ListExperimentsCommand;
 use Rasuvaeff\Yii3AbTestingDb\Console\ReweightExperimentCommand;
-use Rasuvaeff\Yii3AbTestingDb\Console\ValidateExperimentsCommand;
+use Rasuvaeff\Yii3AbTestingDb\Console\TargetExperimentCommand;
 
 return [
     'yiisoft/yii-console' => [
         'commands' => [
-            'ab-testing:validate' => ValidateExperimentsCommand::class,
-            'ab-testing:list' => ListExperimentsCommand::class,
             'ab-testing:create' => CreateExperimentCommand::class,
-            'ab-testing:enable' => EnableExperimentCommand::class,
             'ab-testing:disable' => DisableExperimentCommand::class,
+            'ab-testing:enable' => EnableExperimentCommand::class,
+            'ab-testing:list' => ListExperimentsCommand::class,
             'ab-testing:reweight' => ReweightExperimentCommand::class,
+            'ab-testing:target' => TargetExperimentCommand::class,
         ],
     ],
     'rasuvaeff/yii3-ab-testing-db' => [
-        // one source of truth: both migrations and DbExperimentProvider read
-        // the resulting name through AbExperimentsTableName
-        'table' => 'ab_experiments',
-        // prepended to `table`; set it once to keep every rasuvaeff table out
-        // of the way of your application's own
+        // put before both names; the migrations read the names from here too
         'table_prefix' => '',
+        'table' => 'ab_experiments',
         'assignments_table' => 'ab_assignments',
-        'cache' => [
-            'enabled' => true,
-            'ttl' => 60,
-            // null derives the namespace from the DB table; set a stable value
-            // to isolate tenants/connections that intentionally share a table name
-            'namespace' => null,
-        ],
+        // seconds the definitions stay in the PSR-16 cache of the application, 0 reads the table
+        // on every request; without a bound cache the table is read on every request too
+        'cache_ttl' => 60,
+        // null: derived from the name of the table; set it when two databases share a cache
+        'cache_key' => null,
     ],
 ];

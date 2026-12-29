@@ -4,442 +4,175 @@ declare(strict_types=1);
 
 namespace Rasuvaeff\Yii3AbTestingDb\Tests;
 
+use InvalidArgumentException;
+use Rasuvaeff\AbTesting\Exception\InvalidExperimentException;
+use Rasuvaeff\AbTesting\Targeting\RuleParser;
 use Rasuvaeff\Yii3AbTestingDb\Console\CreateExperimentCommand;
 use Rasuvaeff\Yii3AbTestingDb\Console\DisableExperimentCommand;
 use Rasuvaeff\Yii3AbTestingDb\Console\EnableExperimentCommand;
+use Rasuvaeff\Yii3AbTestingDb\Console\ExperimentCommand;
 use Rasuvaeff\Yii3AbTestingDb\Console\ListExperimentsCommand;
 use Rasuvaeff\Yii3AbTestingDb\Console\ReweightExperimentCommand;
-use Rasuvaeff\Yii3AbTestingDb\Console\ValidateExperimentsCommand;
+use Rasuvaeff\Yii3AbTestingDb\Console\TargetExperimentCommand;
 use Rasuvaeff\Yii3AbTestingDb\DbExperimentRepository;
-use Rasuvaeff\Yii3AbTestingDb\ExperimentRecord;
-use Rasuvaeff\Yii3AbTestingDb\ExperimentRowMapper;
-use Rasuvaeff\Yii3AbTestingDb\ExperimentState;
-use Symfony\Component\Console\Command\Command;
-use Symfony\Component\Console\Formatter\OutputFormatter;
-use Symfony\Component\Console\Tester\CommandTester;
+use Rasuvaeff\Yii3AbTestingDb\Exception\RevisionConflictException;
+use Rasuvaeff\Yii3AbTestingDb\Tests\Support\Database;
+use Symfony\Component\Console\Application;
+use Symfony\Component\Console\Input\ArrayInput;
+use Symfony\Component\Console\Input\StringInput;
+use Symfony\Component\Console\Output\BufferedOutput;
 use Testo\Assert;
 use Testo\Codecov\Covers;
 use Testo\Data\DataProvider;
-use Testo\Lifecycle\AfterTest;
+use Testo\Expect;
 use Testo\Lifecycle\BeforeTest;
 use Testo\Test;
-use Yiisoft\Db\Cache\SchemaCache;
 use Yiisoft\Db\Connection\ConnectionInterface;
-use Yiisoft\Db\Sqlite\Connection;
-use Yiisoft\Db\Sqlite\Driver;
-use Yiisoft\Test\Support\SimpleCache\MemorySimpleCache;
 
+/**
+ * The commands as an operator types them.
+ */
 #[Test]
 #[Covers(CreateExperimentCommand::class)]
 #[Covers(DisableExperimentCommand::class)]
 #[Covers(EnableExperimentCommand::class)]
+#[Covers(ExperimentCommand::class)]
 #[Covers(ListExperimentsCommand::class)]
 #[Covers(ReweightExperimentCommand::class)]
-#[Covers(ValidateExperimentsCommand::class)]
-#[Covers(DbExperimentRepository::class)]
-#[Covers(ExperimentRowMapper::class)]
-#[Covers(ExperimentRecord::class)]
-#[Covers(ExperimentState::class)]
+#[Covers(TargetExperimentCommand::class)]
 final class ConsoleCommandsTest
 {
     private ConnectionInterface $db;
 
     private DbExperimentRepository $repository;
 
+    private Application $console;
+
     #[BeforeTest]
     public function setUp(): void
     {
-        $this->db = new Connection(
-            driver: new Driver(dsn: 'sqlite::memory:'),
-            schemaCache: new SchemaCache(psrCache: new MemorySimpleCache()),
-        );
-        $this->db->open();
-        $this->db->createCommand(sql: '
-            CREATE TABLE ab_experiments (
-                name VARCHAR(190) PRIMARY KEY,
-                enabled INTEGER NOT NULL,
-                salt VARCHAR(190) NOT NULL,
-                fallback_variant VARCHAR(190) NOT NULL,
-                variants TEXT NOT NULL,
-                targeting TEXT NULL,
-                state VARCHAR(20) NOT NULL,
-                revision INTEGER NOT NULL,
-                created_at VARCHAR(32) NOT NULL,
-                updated_at VARCHAR(32) NOT NULL
-            )
-        ')->execute();
-        $this->repository = new DbExperimentRepository(db: $this->db);
+        $this->db = Database::migrated();
+        $this->repository = new DbExperimentRepository($this->db);
+        $this->console = new Application();
+        $this->console->setAutoExit(boolean: false);
+        $this->console->setCatchExceptions(boolean: false);
+
+        // the names come from the params of the package
+        $commands = (require __DIR__ . '/../config/params.php')['yiisoft/yii-console']['commands'];
+
+        foreach ($commands as $name => $class) {
+            $command = \in_array($class, [CreateExperimentCommand::class, TargetExperimentCommand::class], strict: true)
+                ? new $class($this->repository, new RuleParser())
+                : new $class($this->repository);
+            Assert::same($command->getName(), $name);
+            Assert::notSame($command->getDescription(), '');
+            $this->console->addCommands([$command]);
+        }
     }
 
-    #[AfterTest]
-    public function tearDown(): void
+    public function anExperimentFromTheDraftToTheEnd(): void
     {
-        $this->db->close();
-    }
-
-    public function validateAndListReportStoredExperiments(): void
-    {
-        $validate = new CommandTester(new ValidateExperimentsCommand($this->repository));
-        Assert::same($validate->execute([]), Command::SUCCESS);
-        Assert::string($validate->getDisplay())->contains('Valid experiments: 0');
-
-        $this->create();
-        $list = new CommandTester(new ListExperimentsCommand($this->repository));
-        Assert::same($list->execute([]), Command::SUCCESS);
-        Assert::string($list->getDisplay())->contains('checkout');
-    }
-
-    public function lifecycleCommandsRequireAndAdvanceRevision(): void
-    {
-        $this->create();
-
-        $enable = new CommandTester(new EnableExperimentCommand($this->repository));
-        Assert::same($enable->execute(['name' => 'checkout', 'revision' => '1']), Command::SUCCESS);
-
-        $reweight = new CommandTester(new ReweightExperimentCommand($this->repository));
-        Assert::same($reweight->execute([
-            'name' => 'checkout',
-            'variants' => '{"control":10,"green":90}',
-            'revision' => '2',
-        ]), Command::SUCCESS);
-
-        $disable = new CommandTester(new DisableExperimentCommand($this->repository));
-        Assert::same($disable->execute(['name' => 'checkout', 'revision' => '3']), Command::SUCCESS);
-
-        $record = $this->repository->get('checkout');
-        Assert::same($record->revision, 4);
-        Assert::false($record->experiment->enabled);
-        Assert::same($record->experiment->variants, ['control' => 10, 'green' => 90]);
-    }
-
-    public function staleRevisionReturnsFailure(): void
-    {
-        $this->create();
-        $disable = new CommandTester(new DisableExperimentCommand($this->repository));
-
-        Assert::same($disable->execute(['name' => 'checkout', 'revision' => '9']), Command::FAILURE);
-        Assert::string($disable->getDisplay())->contains('revision is not 9');
-    }
-
-    public function createStartsTheExperimentOnlyWithTheRunOption(): void
-    {
-        $draft = new CommandTester(new CreateExperimentCommand($this->repository));
-        Assert::same($draft->execute([
-            'name' => 'checkout',
-            'variants' => '{"control":50,"green":50}',
-            'fallback' => 'control',
-        ]), Command::SUCCESS);
-        Assert::string($draft->getDisplay())->contains('Created checkout at revision 1');
-
-        $record = $this->repository->get('checkout');
-        Assert::same($record->state, ExperimentState::Draft);
-        Assert::false($record->experiment->enabled);
-
-        $running = new CommandTester(new CreateExperimentCommand($this->repository));
-        Assert::same($running->execute([
-            'name' => 'search',
-            'variants' => '{"control":50,"green":50}',
-            'fallback' => 'control',
-            '--run' => true,
-        ]), Command::SUCCESS);
-
-        $started = $this->repository->get('search');
-        Assert::same($started->state, ExperimentState::Running);
-        Assert::true($started->experiment->enabled);
-    }
-
-    #[DataProvider('truthyRunFlagProvider')]
-    public function createStartsTheExperimentForAnyTruthyRunFlag(mixed $flag): void
-    {
-        $create = new CommandTester(new CreateExperimentCommand($this->repository));
-        Assert::same($create->execute([
-            'name' => 'search',
-            'variants' => '{"control":50,"green":50}',
-            'fallback' => 'control',
-            '--run' => $flag,
-        ]), Command::SUCCESS);
-
-        $started = $this->repository->get('search');
-        Assert::same($started->state, ExperimentState::Running);
-        Assert::true($started->experiment->enabled);
-    }
-
-    public static function truthyRunFlagProvider(): iterable
-    {
-        yield 'true' => [true];
-        yield 'int 1 from ArrayInput' => [1];
-        yield 'string 1 from ArrayInput' => ['1'];
-    }
-
-    public function createKeepsADraftForAFalseRunFlag(): void
-    {
-        $create = new CommandTester(new CreateExperimentCommand($this->repository));
-        Assert::same($create->execute([
-            'name' => 'search',
-            'variants' => '{"control":50,"green":50}',
-            'fallback' => 'control',
-            '--run' => false,
-        ]), Command::SUCCESS);
-
-        $record = $this->repository->get('search');
-        Assert::same($record->state, ExperimentState::Draft);
-        Assert::false($record->experiment->enabled);
-    }
-
-    public function createFallsBackToTheNameWhenNoSaltIsGiven(): void
-    {
-        $this->create();
-        Assert::same($this->repository->get('checkout')->experiment->salt, 'checkout-v1');
-
-        $bare = new CommandTester(new CreateExperimentCommand($this->repository));
-        Assert::same($bare->execute([
-            'name' => 'search',
-            'variants' => '{"control":50,"green":50}',
-            'fallback' => 'control',
-        ]), Command::SUCCESS);
-
-        Assert::same($this->repository->get('search')->experiment->salt, 'search');
-    }
-
-    public function createKeepsEveryVariantIncludingAZeroWeight(): void
-    {
-        $create = new CommandTester(new CreateExperimentCommand($this->repository));
-        Assert::same($create->execute([
-            'name' => 'checkout',
-            'variants' => '{"control":50,"green":0,"blue":25}',
-            'fallback' => 'control',
-        ]), Command::SUCCESS);
-
         Assert::same(
-            $this->repository->get('checkout')->experiment->variants,
-            ['control' => 50, 'green' => 0, 'blue' => 25],
+            $this->run('ab-testing:create checkout \'{"control":50,"green":50}\' control'),
+            "Experiment \"checkout\" is draft, revision 1\n",
         );
-    }
-
-    #[DataProvider('rejectedVariantsProvider')]
-    public function createRejectsMalformedVariants(string $variants, string $message): void
-    {
-        $create = new CommandTester(new CreateExperimentCommand($this->repository));
-
-        Assert::same($create->execute([
-            'name' => 'checkout',
-            'variants' => $variants,
-            'fallback' => 'control',
-        ]), Command::FAILURE);
-        Assert::string($create->getDisplay())->contains($message);
-    }
-
-    #[DataProvider('rejectedVariantsProvider')]
-    public function reweightRejectsMalformedVariants(string $variants, string $message): void
-    {
-        $this->create();
-        $reweight = new CommandTester(new ReweightExperimentCommand($this->repository));
-
-        Assert::same($reweight->execute([
-            'name' => 'checkout',
-            'variants' => $variants,
-            'revision' => '1',
-        ]), Command::FAILURE);
-        Assert::string($reweight->getDisplay())->contains($message);
-
-        Assert::same($this->repository->get('checkout')->revision, 1);
-    }
-
-    public static function rejectedVariantsProvider(): iterable
-    {
-        yield 'json list' => ['[50,50]', 'Variants must be a JSON object'];
-        yield 'negative weight' => ['{"control":-1}', 'Variant weights must be non-negative integers'];
-        yield 'non-integer weight' => ['{"control":"50"}', 'Variant weights must be non-negative integers'];
-        yield 'float weight' => ['{"control":1.5}', 'Variant weights must be non-negative integers'];
-    }
-
-    public function reweightKeepsEveryVariantIncludingAZeroWeight(): void
-    {
-        $this->create();
-        $reweight = new CommandTester(new ReweightExperimentCommand($this->repository));
-
-        Assert::same($reweight->execute([
-            'name' => 'checkout',
-            'variants' => '{"control":70,"green":0,"blue":30}',
-            'revision' => '1',
-        ]), Command::SUCCESS);
-        Assert::string($reweight->getDisplay())->contains('Reweighted checkout at revision 2');
-
+        Assert::same($this->run('ab-testing:enable checkout'), "Experiment \"checkout\" is running, revision 2\n");
         Assert::same(
-            $this->repository->get('checkout')->experiment->variants,
-            ['control' => 70, 'green' => 0, 'blue' => 30],
+            $this->run('ab-testing:reweight checkout \'{"control":20,"green":80}\' 2'),
+            "Experiment \"checkout\" is running, revision 3\n",
         );
-    }
-
-    public function lifecycleCommandsReportTheResultingRevision(): void
-    {
-        $this->create();
-
-        $enable = new CommandTester(new EnableExperimentCommand($this->repository));
-        Assert::same($enable->execute(['name' => 'checkout', 'revision' => '1']), Command::SUCCESS);
-        Assert::string($enable->getDisplay())->contains('Enabled checkout at revision 2');
-
-        $disable = new CommandTester(new DisableExperimentCommand($this->repository));
-        Assert::same($disable->execute(['name' => 'checkout', 'revision' => '2']), Command::SUCCESS);
-        Assert::string($disable->getDisplay())->contains('Disabled checkout at revision 3');
-    }
-
-    public function failureMessagesAreWrappedInTheErrorStyle(): void
-    {
-        $this->create();
-        $disable = new CommandTester(new DisableExperimentCommand($this->repository));
-
         Assert::same(
-            $disable->execute(['name' => 'checkout', 'revision' => '9'], ['decorated' => true]),
-            Command::FAILURE,
+            $this->run('ab-testing:target checkout \'{"type":"attribute","attribute":"country","value":"DE"}\' 3'),
+            "Experiment \"checkout\" is running, revision 4\n",
         );
-        Assert::string($disable->getDisplay())
-            ->contains($this->styledError('Experiment "checkout" revision is not 9'));
+        Assert::same($this->run('ab-testing:list'), <<<'TEXT'
+            +----------+---------+----------+---------------------------+----------+---------------------------------------------------------+
+            | Name     | State   | Revision | Variants                  | Fallback | Targeting                                               |
+            +----------+---------+----------+---------------------------+----------+---------------------------------------------------------+
+            | checkout | running | 4        | {"control":20,"green":80} | control  | {"type":"attribute","attribute":"country","value":"DE"} |
+            +----------+---------+----------+---------------------------+----------+---------------------------------------------------------+
 
-        $create = new CommandTester(new CreateExperimentCommand($this->repository));
-        Assert::same($create->execute([
-            'name' => 'checkout',
-            'variants' => '[50,50]',
-            'fallback' => 'control',
-        ], ['decorated' => true]), Command::FAILURE);
-        Assert::string($create->getDisplay())
-            ->contains($this->styledError('Variants must be a JSON object'));
-
-        $reweight = new CommandTester(new ReweightExperimentCommand($this->repository));
-        Assert::same($reweight->execute([
-            'name' => 'checkout',
-            'variants' => '[50,50]',
-            'revision' => '1',
-        ], ['decorated' => true]), Command::FAILURE);
-        Assert::string($reweight->getDisplay())
-            ->contains($this->styledError('Variants must be a JSON object'));
+            TEXT);
+        Assert::same($this->run('ab-testing:target checkout everyone'), "Experiment \"checkout\" is running, revision 5\n");
+        Assert::null($this->repository->get('checkout')->experiment->targeting);
+        Assert::same($this->run('ab-testing:disable checkout 5'), "Experiment \"checkout\" is stopped, revision 6\n");
+        Assert::string($this->run('ab-testing:list'))->contains('| everyone  |');
     }
 
-    private function styledError(string $message): string
+    public function createsARunningExperimentWithEverything(): void
     {
-        return (new OutputFormatter(decorated: true))->format('<error>' . $message . '</error>');
+        Assert::same(
+            $this->run('ab-testing:create checkout \'{"control":1,"green":3}\' green --run --salt=round-2 --targeting=\'{"type":"in","attribute":"country","values":["DE","AT"]}\''),
+            "Experiment \"checkout\" is running, revision 1\n",
+        );
+        $experiment = $this->repository->get('checkout')->experiment;
+
+        Assert::same($experiment->variants, ['control' => 1, 'green' => 3]);
+        Assert::same($experiment->fallbackVariant, 'green');
+        Assert::same($experiment->salt, 'round-2');
+        Assert::same($experiment->targeting?->toArray()['type'], 'in');
     }
 
-    public function listRendersEveryColumnForEachExperiment(): void
+    /**
+     * @param class-string<\Throwable> $exception
+     */
+    #[DataProvider('refusedProvider')]
+    public function aWrongCommandIsAnErrorAndChangesNothing(string $command, string $exception, string $message): void
     {
-        $this->create();
-        $enable = new CommandTester(new EnableExperimentCommand($this->repository));
-        Assert::same($enable->execute(['name' => 'checkout', 'revision' => '1']), Command::SUCCESS);
+        $this->run('ab-testing:create search \'{"control":1}\' control');
+        $refused = null;
 
-        $second = new CommandTester(new CreateExperimentCommand($this->repository));
-        Assert::same($second->execute([
-            'name' => 'search',
-            'variants' => '{"control":40,"green":60}',
-            'fallback' => 'control',
-        ]), Command::SUCCESS);
-
-        $list = new CommandTester(new ListExperimentsCommand($this->repository));
-        Assert::same($list->execute([]), Command::SUCCESS);
-        $display = $list->getDisplay();
-
-        foreach (['Name', 'State', 'Revision', 'Enabled', 'Variants'] as $header) {
-            Assert::string($display)->contains($header);
+        try {
+            $this->run($command);
+        } catch (\Throwable $failure) {
+            $refused = $failure;
         }
 
-        $enabledRow = $this->row($display, 'checkout');
-        Assert::string($enabledRow)->contains('running');
-        Assert::string($enabledRow)->contains('yes');
-        Assert::string($enabledRow)->contains('2');
-
-        $draftRow = $this->row($display, 'search');
-        Assert::string($draftRow)->contains('draft');
-        Assert::string($draftRow)->contains('no');
-        Assert::string($draftRow)->contains('{"control":40,"green":60}');
+        Assert::instanceOf($refused, $exception);
+        Assert::string($refused->getMessage())->contains($message);
+        Assert::same($this->repository->get('search')->revision, 1);
+        Assert::count($this->repository->list(), 1);
     }
 
-    private function row(string $display, string $name): string
+    public static function refusedProvider(): iterable
     {
-        foreach (explode("\n", $display) as $line) {
-            if (str_contains($line, $name)) {
-                return $line;
-            }
-        }
-
-        return '';
+        yield 'variants are not JSON' => ['ab-testing:create checkout control:50 control', InvalidArgumentException::class, 'Variants must be a JSON object, got: control:50'];
+        yield 'weights are not JSON' => ['ab-testing:reweight search 50', InvalidArgumentException::class, 'Variants must be a JSON object, got: 50'];
+        yield 'targeting is not JSON' => ['ab-testing:target search DE', InvalidArgumentException::class, 'Targeting must be a JSON object, got: DE'];
+        yield 'empty targeting' => ['ab-testing:create checkout \'{"control":1}\' control --targeting=', InvalidArgumentException::class, 'Targeting must be a JSON object, got: '];
+        yield 'unknown fallback' => ['ab-testing:create checkout \'{"control":1}\' green', InvalidExperimentException::class, 'Fallback variant "green" does not exist'];
+        yield 'revision is a word' => ['ab-testing:disable search last', InvalidArgumentException::class, 'Revision must be a number, got "last"'];
+        yield 'revision is zero' => ['ab-testing:enable search 0', InvalidArgumentException::class, 'Revision must be a number, got "0"'];
+        yield 'revision has a tail' => ['ab-testing:enable search 1x', InvalidArgumentException::class, 'Revision must be a number, got "1x"'];
+        yield 'revision has a head' => ['ab-testing:enable search x1', InvalidArgumentException::class, 'Revision must be a number, got "x1"'];
+        yield 'old revision' => ['ab-testing:enable search 7', RevisionConflictException::class, 'Experiment "search" is not at revision 7'];
     }
 
-    public function createReadsNonStringScalarInputAsAString(): void
+    /**
+     * Another command calls this one: a revision that is a number is still a revision.
+     */
+    public function aRevisionGivenAsANumberIsNotIgnored(): void
     {
-        $create = new CommandTester(new CreateExperimentCommand($this->repository));
-        Assert::same($create->execute([
-            'name' => 'checkout',
-            'variants' => '{"control":50,"green":50}',
-            'fallback' => 'control',
-            '--salt' => 42,
-        ]), Command::SUCCESS);
-        Assert::same($this->repository->get('checkout')->experiment->salt, '42');
+        $this->run('ab-testing:create checkout \'{"control":1}\' control');
+        Expect::exception(RevisionConflictException::class);
 
-        $numeric = new CommandTester(new CreateExperimentCommand($this->repository));
-        Assert::same($numeric->execute([
-            'name' => 123,
-            'variants' => '{"control":50,"green":50}',
-            'fallback' => 'control',
-        ]), Command::FAILURE);
-        Assert::string($numeric->getDisplay())->contains('Invalid experiment name "123"');
+        $this->console->run(new ArrayInput(['ab-testing:disable', 'name' => 'checkout', 'revision' => 7]), new BufferedOutput());
     }
 
-    #[DataProvider('lifecycleCommandProvider')]
-    public function lifecycleCommandsReadANonStringScalarNameAsAString(string $command, array $input): void
+    public function theListFindsABrokenRow(): void
     {
-        $tester = new CommandTester(new $command($this->repository));
-        Assert::same($tester->execute($input), Command::FAILURE);
-        Assert::string($tester->getDisplay())->contains('Experiment "123" does not exist');
+        $this->run('ab-testing:create checkout \'{"control":1}\' control');
+        $this->db->createCommand()->update('ab_experiments', ['variants' => 'control'])->execute();
+        Expect::exception(InvalidExperimentException::class);
+
+        $this->run('ab-testing:list');
     }
 
-    public static function lifecycleCommandProvider(): iterable
+    private function run(string $command): string
     {
-        yield 'enable' => [EnableExperimentCommand::class, ['name' => 123, 'revision' => '1']];
-        yield 'disable' => [DisableExperimentCommand::class, ['name' => 123, 'revision' => '1']];
-        yield 'reweight' => [
-            ReweightExperimentCommand::class,
-            ['name' => 123, 'variants' => '{"control":50}', 'revision' => '1'],
-        ];
-    }
+        $output = new BufferedOutput();
+        Assert::same($this->console->run(new StringInput($command), $output), 0);
 
-    private function create(): void
-    {
-        $create = new CommandTester(new CreateExperimentCommand($this->repository));
-        Assert::same($create->execute([
-            'name' => 'checkout',
-            'variants' => '{"control":50,"green":50}',
-            'fallback' => 'control',
-            '--salt' => 'checkout-v1',
-        ]), Command::SUCCESS);
-    }
-
-    public function enableReportsAStaleRevisionInTheErrorStyle(): void
-    {
-        $this->create();
-        $enable = new CommandTester(new EnableExperimentCommand($this->repository));
-
-        Assert::same(
-            $enable->execute(['name' => 'checkout', 'revision' => '9'], ['decorated' => true]),
-            Command::FAILURE,
-        );
-        Assert::string($enable->getDisplay())
-            ->contains($this->styledError('Experiment "checkout" revision is not 9'));
-        Assert::same($this->repository->get('checkout')->revision, 1);
-    }
-
-    public function validateReportsAnInvalidStoredRowInTheErrorStyle(): void
-    {
-        $this->db->createCommand(sql: "
-            INSERT INTO ab_experiments
-                (name, enabled, salt, fallback_variant, variants, state, revision, created_at, updated_at)
-            VALUES
-                ('broken', 1, 'broken', 'control', '{\"control\":100}', 'retired', 1,
-                 '2026-08-01 10:00:00.000000', '2026-08-01 10:00:00.000000')
-        ")->execute();
-        $validate = new CommandTester(new ValidateExperimentsCommand($this->repository));
-
-        Assert::same($validate->execute([], ['decorated' => true]), Command::FAILURE);
-        Assert::string($validate->getDisplay())
-            ->contains($this->styledError('Invalid experiment state "retired"'));
-        Assert::string($validate->getDisplay())->notContains('Valid experiments');
+        return $output->fetch();
     }
 }

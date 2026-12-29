@@ -4,156 +4,117 @@ declare(strict_types=1);
 
 namespace Rasuvaeff\Yii3AbTestingDb;
 
+use DateTimeZone;
 use Psr\Clock\ClockInterface;
-use Rasuvaeff\Yii3AbTesting\ConfigurationAwareAssignmentStore;
-use Rasuvaeff\Yii3AbTesting\SystemClock;
+use Rasuvaeff\AbTesting\StoredAssignment;
+use Rasuvaeff\AbTesting\SystemClock;
+use Rasuvaeff\AbTesting\TransferableAssignmentStore;
+use Rasuvaeff\Yii3AbTestingDb\Internal\ExperimentRow;
 use Yiisoft\Db\Connection\ConnectionInterface;
 use Yiisoft\Db\Query\Query;
 
 /**
- * Server-side sticky assignments: one row per (experiment, subject).
+ * Keeps the variant of every subject in a table, so that a signed-in user has the
+ * same one on each device. It costs a query per experiment on a page and a row per
+ * participant; when a browser is enough, keep the variants in the signed cookie of
+ * `rasuvaeff/ab-testing-web` instead.
  *
- * The cookie store in `yii3-ab-testing-web` is browser-scoped — it loses the
- * assignment when the visitor clears cookies or switches device, and it ignores
- * the subject id entirely because the cookie *is* the subject. This one is keyed
- * by the subject, so an authenticated user keeps their variant everywhere.
- *
- * **`subject_id` is a persistent identifier and therefore personal data** when
- * it is a user id. Use {@see forget()} to satisfy an erasure request, and
- * {@see deleteExperiment()} to drop the rows of an experiment that has ended;
- * neither happens automatically, because deleting analytics-relevant history is
- * the operator's decision, not the library's.
+ * The id of a subject is personal data when it is the id of a user: see
+ * {@see forget()}. Rows do not expire by themselves.
  *
  * @api
  */
-final readonly class DbAssignmentStore implements ConfigurationAwareAssignmentStore
+final readonly class DbAssignmentStore implements TransferableAssignmentStore
 {
     private string $table;
 
+    private ClockInterface $clock;
+
     public function __construct(
         private ConnectionInterface $db,
-        string $table = 'ab_assignments',
-        private ClockInterface $clock = new SystemClock(),
+        ?AbAssignmentsTableName $table = null,
+        ?ClockInterface $clock = null,
     ) {
-        // validation lives in the value object, so the store and the bundled
-        // migration cannot disagree about what a valid table name is
-        $this->table = (new AbAssignmentsTableName($table))->value;
+        $this->table = ($table ?? new AbAssignmentsTableName())->value;
+        $this->clock = $clock ?? new SystemClock();
     }
 
     #[\Override]
-    public function get(string $experiment, string $subjectId): ?string
+    public function get(string $experiment, string $subjectId): ?StoredAssignment
     {
-        return $this->read($experiment, $subjectId)['variant'] ?? null;
-    }
-
-    #[\Override]
-    public function put(string $experiment, string $subjectId, string $variant): void
-    {
-        $this->write($experiment, $subjectId, $variant, null);
-    }
-
-    /**
-     * Returns the stored variant only when it was drawn from the same
-     * configuration. A reweight changes the identity, and the old variant then
-     * belongs to bucket boundaries that no longer exist.
-     */
-    #[\Override]
-    public function getForConfiguration(
-        string $experiment,
-        string $subjectId,
-        ?string $configurationId,
-    ): ?string {
-        $row = $this->read($experiment, $subjectId);
-
-        if ($row === null) {
-            return null;
-        }
-
-        return $row['configuration_id'] === ($configurationId ?? '') ? $row['variant'] : null;
-    }
-
-    #[\Override]
-    public function putForConfiguration(
-        string $experiment,
-        string $subjectId,
-        string $variant,
-        ?string $configurationId,
-    ): void {
-        $this->write($experiment, $subjectId, $variant, $configurationId);
-    }
-
-    /**
-     * Erases every assignment of a subject, across all experiments.
-     *
-     * @return int Rows removed.
-     */
-    public function forget(string $subjectId): int
-    {
-        return $this->db->createCommand()
-            ->delete($this->table, ['subject_id' => $subjectId])
-            ->execute();
-    }
-
-    /**
-     * Drops the assignments of one experiment, for cleanup after it ends.
-     *
-     * @return int Rows removed.
-     */
-    public function deleteExperiment(string $experiment): int
-    {
-        return $this->db->createCommand()
-            ->delete($this->table, ['experiment' => $experiment])
-            ->execute();
-    }
-
-    /**
-     * Both columns are `NOT NULL` strings written by this class alone, so there
-     * is nothing to validate here — unlike the experiments table, which holds
-     * operator-authored JSON and is validated row by row.
-     *
-     * @return array{variant: string, configuration_id: string}|null
-     */
-    private function read(string $experiment, string $subjectId): ?array
-    {
-        /** @var array{variant: string, configuration_id: string}|null */
-        return (new Query($this->db))
-            ->select(['variant', 'configuration_id'])
+        /** @var array{variant: string, salt_fingerprint: string, allocation_id: string}|null $row */
+        $row = (new Query($this->db))
+            ->select(['variant', 'salt_fingerprint', 'allocation_id'])
             ->from($this->table)
             ->where(['experiment' => $experiment, 'subject_id' => $subjectId])
             ->one();
+
+        return $row === null ? null : new StoredAssignment(
+            variant: $row['variant'],
+            saltFingerprint: $row['salt_fingerprint'],
+            allocationId: $row['allocation_id'],
+        );
+    }
+
+    #[\Override]
+    public function put(string $experiment, string $subjectId, StoredAssignment $assignment): void
+    {
+        $values = [
+            'variant' => $assignment->variant,
+            'salt_fingerprint' => $assignment->saltFingerprint,
+            'allocation_id' => $assignment->allocationId,
+            'stored_at' => $this->clock->now()->setTimezone(new DateTimeZone('UTC'))->format(ExperimentRow::DATE_FORMAT),
+        ];
+        $this->db->createCommand()->upsert(
+            $this->table,
+            ['experiment' => $experiment, 'subject_id' => $subjectId, ...$values],
+            $values,
+        )->execute();
     }
 
     /**
-     * Upsert rather than insert-and-swallow: two concurrent requests for the
-     * same subject must not leave the row in a state neither of them intended.
-     * They compute the same variant anyway — assignment is deterministic — so
-     * last-writer-wins is only reachable across a configuration change.
-     *
-     * `configuration_id` is stored as `''` rather than NULL so the equality
-     * check in {@see getForConfiguration()} stays a plain comparison on every
-     * supported driver.
+     * Rows of `$from` are deleted: a visitor who has signed in is known by the user id.
      */
-    private function write(string $experiment, string $subjectId, string $variant, ?string $configurationId): void
+    #[\Override]
+    public function transfer(string $from, string $to): void
     {
-        $now = $this->clock->now()->format('Y-m-d H:i:s.u');
+        if ($from === $to) {
+            return;
+        }
 
-        $this->db->createCommand()
-            ->upsert(
-                $this->table,
-                [
-                    'experiment' => $experiment,
-                    'subject_id' => $subjectId,
-                    'variant' => $variant,
-                    'configuration_id' => $configurationId ?? '',
-                    'created_at' => $now,
-                    'updated_at' => $now,
-                ],
-                [
-                    'variant' => $variant,
-                    'configuration_id' => $configurationId ?? '',
-                    'updated_at' => $now,
-                ],
-            )
-            ->execute();
+        $this->db->transaction(function () use ($from, $to): void {
+            /** @var list<array<string, string>> $rows */
+            $rows = (new Query($this->db))->from($this->table)->where(['subject_id' => $from])->all();
+
+            foreach ($rows as $row) {
+                $this->db->createCommand()
+                    ->upsert($this->table, ['subject_id' => $to] + $row, updateColumns: false)
+                    ->execute();
+            }
+
+            $this->forget($from);
+        });
+    }
+
+    /**
+     * Deletes everything about a subject, for a request to erase personal data. If the
+     * subject comes back, they are drawn again: into the same variant, unless the
+     * weights have changed.
+     *
+     * @return int how many experiments there were
+     */
+    public function forget(string $subjectId): int
+    {
+        return $this->db->createCommand()->delete($this->table, ['subject_id' => $subjectId])->execute();
+    }
+
+    /**
+     * Deletes the assignments of an experiment that is over.
+     *
+     * @return int how many subjects there were
+     */
+    public function deleteExperiment(string $experiment): int
+    {
+        return $this->db->createCommand()->delete($this->table, ['experiment' => $experiment])->execute();
     }
 }

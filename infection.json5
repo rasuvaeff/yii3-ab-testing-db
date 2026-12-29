@@ -7,19 +7,12 @@
         "text": "php://stderr",
         "summary": "build/infection-summary.log"
     },
-    "phpUnit": {
-        "configDir": "."
-    },
     "testFramework": "testo",
+    // Unit only: every package declares a Benchmarks suite (testo.php), and Infection's initial
+    // test run would execute it. A timing-sensitive benchmark fails under host load and aborts
+    // the whole mutation run (result, 2026-11-03). Benchmarks mutate nothing and kill nothing.
     "testFrameworkOptions": "--suite=Unit",
-    // 99, not 100, because one equivalent mutant cannot be killed: dropping
-    // the (string) cast in CreateExperimentCommand::execute never changes
-    // observable behaviour, since no non-string console argument casts into a
-    // name matching Experiment's /^[a-z][a-z0-9_-]*\z/. Everything else is at
-    // 100 (measured with --with-uncovered and zend.assertions=-1 as in CI:
-    // 348 mutants, 1 Escaped, 2 Ignored, overall MSI 99.7%) — a second escape
-    // here is a real regression, not slack.
-    "minMsi": 99,
+    "minMsi": 100,
     "mutators": {
         "@default": true,
         // Constructor/method parameter declarations with a default value
