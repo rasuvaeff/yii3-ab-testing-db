@@ -10,3 +10,5 @@ rows of `Rasuvaeff\Yii3AbTestingDb\Migration` from the migration history, run
 the draw and the format of targeting are new, so old rows would not mean the same.
 Replace the classes in the code by the README, and require `rasuvaeff/yii3-ab-testing`
 ^3.0.
+
+An application that needs none of this stays on `^3`.
