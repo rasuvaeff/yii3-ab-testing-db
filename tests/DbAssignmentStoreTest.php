@@ -5,12 +5,14 @@ declare(strict_types=1);
 namespace Rasuvaeff\Yii3AbTestingDb\Tests;
 
 use DateTimeImmutable;
+use InvalidArgumentException;
 use Rasuvaeff\AbTesting\AbTesting;
 use Rasuvaeff\AbTesting\AssignmentSource;
 use Rasuvaeff\AbTesting\ConfigExperimentProvider;
 use Rasuvaeff\AbTesting\StoredAssignment;
 use Rasuvaeff\Yii3AbTestingDb\AbAssignmentsTableName;
 use Rasuvaeff\Yii3AbTestingDb\DbAssignmentStore;
+use Rasuvaeff\Yii3AbTestingDb\Tests\Support\BeforeStatement;
 use Rasuvaeff\Yii3AbTestingDb\Tests\Support\Database;
 use RuntimeException;
 use Testo\Assert;
@@ -90,6 +92,67 @@ final class DbAssignmentStoreTest
         // the page was opened twice
         $this->store->transfer('guest', 'user-1');
         Assert::equals($this->store->get('checkout', 'user-1'), self::assignment('green'));
+    }
+
+    /**
+     * The visitor has another tab open, and it is given a variant while the sign-in copies
+     * the rows it has read. What was not read was not copied: deleting it would lose it.
+     */
+    public function aTransferDeletesOnlyTheRowsItHasCopied(): void
+    {
+        $this->store->put('checkout', 'guest', self::assignment('green'));
+        $this->store->put('delivery', 'guest', self::assignment('fast'));
+        $this->store->put('delivery', 'other', self::assignment('fast'));
+        // the rows are read, none is copied yet
+        BeforeStatement::of($this->db, 'INSERT', function (): void {
+            $this->store->put('search', 'guest', self::assignment('new'));
+            $this->store->put('delivery', 'guest', self::assignment('slow'));
+        });
+
+        $this->store->transfer('guest', 'user-1');
+
+        Assert::equals($this->store->get('checkout', 'user-1'), self::assignment('green'));
+        Assert::equals($this->store->get('delivery', 'user-1'), self::assignment('fast'));
+        Assert::null($this->store->get('search', 'user-1'));
+        Assert::null($this->store->get('checkout', 'guest'));
+        // it appeared after the read
+        Assert::equals($this->store->get('search', 'guest'), self::assignment('new'));
+        // it is not the row that was read any more
+        Assert::equals($this->store->get('delivery', 'guest'), self::assignment('slow'));
+        Assert::equals($this->store->get('delivery', 'other'), self::assignment('fast'));
+
+        // the next request of the visitor takes the rest
+        $this->store->transfer('guest', 'user-1');
+
+        Assert::equals($this->store->get('search', 'user-1'), self::assignment('new'));
+        Assert::equals($this->store->get('delivery', 'user-1'), self::assignment('fast'));
+        Assert::same($this->store->forget('guest'), 0);
+    }
+
+    /**
+     * PostgreSQL cuts a text at U+0000: two subjects would share a row. The core refuses
+     * such an id before the store is asked.
+     */
+    public function aSubjectWithAZeroByteNeverReachesTheTable(): void
+    {
+        $abTesting = new AbTesting(
+            experiments: new ConfigExperimentProvider([
+                'checkout' => ['variants' => ['control' => 1, 'green' => 1], 'fallbackVariant' => 'control'],
+            ]),
+            store: $this->store,
+        );
+        $refused = [];
+
+        foreach (["t1\0001", "\0", "t1\0"] as $subject) {
+            try {
+                $abTesting->assign('checkout', $subject);
+            } catch (InvalidArgumentException $failure) {
+                $refused[] = $failure->getMessage();
+            }
+        }
+
+        Assert::same($refused, array_fill(0, 3, 'Subject id must not contain U+0000'));
+        Assert::same((new Query($this->db))->from('ab_assignments')->count(), 0);
     }
 
     public function aTransferToOneselfLosesNothing(): void

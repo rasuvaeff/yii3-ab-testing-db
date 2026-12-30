@@ -6,8 +6,9 @@ description: >-
   ExperimentRecord, revisions and the migrations. Use when starting, reweighting,
   targeting or stopping a test without a deploy, building an admin page for
   experiments, keeping a variant for a signed-in user on every device, or debugging
-  "Duplicate key", a revision conflict or a change that is not seen in a project that
-  has this package installed.
+  "Duplicate key", a revision conflict, an experiment that became unknown, a row that
+  is not valid or a change that is not seen in a project that has this package
+  installed.
 ---
 
 # rasuvaeff/yii3-ab-testing-db
@@ -23,18 +24,26 @@ targeting rules are described in the skill `rasuvaeff-ab-testing`.
 2. Remove the application's binding of `ExperimentProvider` and the `experiments`
    param: the package binds the provider.
 3. Only when a signed-in user must have one variant on all devices: bind
-   `AssignmentStore::class => DbAssignmentStore::class` and a `UserIdProvider`.
+   `Rasuvaeff\AbTesting\AssignmentStore::class => DbAssignmentStore::class` and a
+   `Rasuvaeff\AbTesting\Web\UserIdProvider`. With `transferOnSignIn` of
+   `rasuvaeff/yii3-ab-testing` the rows of the guest become rows of the user on sign-in.
 
 ## Change an experiment
 
 | Want | Do |
 |---|---|
-| From a terminal | `./yii ab-testing:create`, `enable`, `reweight`, `target`, `disable`, `list` |
-| From an admin page | `DbExperimentRepository`, with the revision the operator saw; show `RevisionConflictException` as "somebody has changed it" |
+| From a terminal | `./yii ab-testing:create`, `enable`, `reweight`, `target`, `disable`, `update`, `list` |
+| From an admin page | `DbExperimentRepository`, with the revision the operator saw; show `RevisionConflictException` as "somebody has changed it". `list()` has an `InvalidExperimentRecord` for a row that is not valid: show it with its `reason` |
 | In a release | A migration that calls `DbExperimentRepository::create()` |
+| Stop it now | `disable` without a revision: it is never refused, also on a row that is not valid |
+| Inside a transaction of your own | Works; the cache is off for `cache_ttl` seconds after it, because only you know when it is committed |
 
 New weights start a new count in the report. To keep the count, leave the weights
 alone until the test is over.
+
+`update` writes the whole definition anew: `--targeting`, `--salt` and `--run` that are
+left out take their defaults, not what the row has. `ab-testing:list` shows what the row
+has.
 
 ## Symptoms
 
@@ -42,11 +51,17 @@ alone until the test is over.
 |---|---|
 | `Duplicate key` of `yiisoft/config` | `ExperimentProvider` is bound by another package too |
 | A change is not seen for a minute | The row was edited with SQL, or the servers do not share the cache |
-| `InvalidExperimentException` on every page | A row edited by hand is not valid: fix it through the repository |
+| `UnknownExperimentException` for an experiment that is in the table, an error "is not a valid experiment and is left out" in the log | The row is not valid: edited by hand, or stored by an older version. `./yii ab-testing:list` tells why; `./yii ab-testing:update <name> <weights> <fallback> <revision>` or `DbExperimentRepository::update()` writes it anew. The other experiments are not affected |
+| `InvalidExperimentException` from `reweight`, `target` or `get()` | The same row: these read the definition. `disable` and `enable` do not, and work |
+| `RevisionConflictException` from `reweight` or `target` without a revision | Somebody changed the experiment in the same moment; nothing was overwritten, run it again |
+| The table is read on every request for a minute | A change was made inside a transaction: the cache is off for `cache_ttl` seconds |
+| `Param "…cache_key" must not be empty or hold any of {}()/\@:` | PSR-16 reserves these characters: choose another key |
 | `migrate:up` finds nothing | The namespace is missing in `sourceNamespaces` |
 
 ## Never
 
-- SQL against `ab_experiments`: no check, no revision, no cache reset.
+- SQL that changes `ab_experiments`: no check, no revision, no cache reset. The one
+  exception is deleting a row whose name is not a name of an experiment: nothing else
+  can address it.
 - The commands or the repository without access control in front.
 - An email as the subject id: it stays in `ab_assignments` until `forget()`.

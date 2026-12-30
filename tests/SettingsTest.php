@@ -49,6 +49,22 @@ final class SettingsTest
         Assert::same($settings->cacheKey, 'shop');
     }
 
+    /**
+     * Whatever else a cache takes for a key: PSR-16 leaves it to the cache.
+     */
+    #[DataProvider('cacheKeysProvider')]
+    public function takesACacheKeyWithoutReservedCharacters(string $key): void
+    {
+        Assert::same((new Settings(['cache_key' => $key]))->cacheKey, $key);
+    }
+
+    public static function cacheKeysProvider(): iterable
+    {
+        yield 'letters, digits, dot and underscore' => ['Shop_1.ab'];
+        yield 'one character' => ['s'];
+        yield 'more than PSR-16 asks a cache to take' => ['shop-ab testing|магазин'];
+    }
+
     #[DataProvider('invalidProvider')]
     public function namesTheParamThatIsWrong(mixed $params, string $message): void
     {
@@ -69,6 +85,16 @@ final class SettingsTest
         yield 'cache_ttl' => [['cache_ttl' => '60'], "Param \"{$root}.cache_ttl\" must be a number of seconds, 0 or more, got string"];
         yield 'negative cache_ttl' => [['cache_ttl' => -1], "Param \"{$root}.cache_ttl\" must be a number of seconds, 0 or more, got -1"];
         yield 'cache_key' => [['cache_key' => ['shop']], "Param \"{$root}.cache_key\" must be a string, got array"];
+        yield 'empty cache_key' => [['cache_key' => ''], "Param \"{$root}.cache_key\" must not be empty or hold any of {}()/\\@:, got \"\""];
+
+        foreach (['{', '}', '(', ')', '/', '\\', '@', ':'] as $reserved) {
+            foreach (["shop{$reserved}ab", "shop{$reserved}", "{$reserved}shop"] as $key) {
+                yield "cache_key {$key}" => [
+                    ['cache_key' => $key],
+                    "Param \"{$root}.cache_key\" must not be empty or hold any of {}()/\\@:, got \"{$key}\"",
+                ];
+            }
+        }
         yield 'table name' => [['table' => 'a b'], 'Invalid table name "a b"'];
     }
 }

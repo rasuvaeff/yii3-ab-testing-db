@@ -60,14 +60,33 @@ make release-check
 - `subject_id` is `varbinary` on MySQL and MariaDB: their collations ignore case and
   accents, and two subjects would share a variant.
 - `create()` runs its insert in a transaction, a savepoint inside the caller's one:
-  PostgreSQL refuses everything after a failed statement.
-- A write is guarded by the revision in its `WHERE`, not by a lock.
+  PostgreSQL refuses everything after a failed statement. "Already exists" is said only
+  when the row is there: `yiisoft/db` turns every `SQLSTATE[HY…]` into the exception of
+  a broken constraint.
+- A write is guarded by the revision in its `WHERE`, not by a lock. `enable()` and
+  `disable()` are one `UPDATE` that reads nothing: without a revision they are never
+  refused, and they work on a row that cannot be decoded.
+- **One row must not take the others down.** `getExperiments()` leaves out a row that is
+  not a valid experiment and logs it; `list()` gives an `InvalidExperimentRecord` for
+  it; only `get()`, `reweight()` and `target()` throw. `update()` must never read the
+  definition it replaces.
 - The cache holds rows, not objects: an update of the library must find nothing it
-  cannot read. A cache that fails is never an error.
+  cannot read. A cache that fails is never an error, and is not written to.
+- A change inside a transaction of the caller writes a marker beside the cached rows:
+  while it lives, every reader reads the table and caches nothing. Nobody here knows
+  when the caller commits.
+- Stored JSON does not depend on `serialize_precision`: `ExperimentRow::json()`, not
+  `json_encode()`.
+- `ab_assignments` has a primary key, declared with the table: SQLite cannot add one
+  later, PostgreSQL needs one for logical replication, MySQL may require one.
+- `transfer()` deletes only the rows it has read, each by its whole content.
 - `DbAssignmentStore` is not bound to `AssignmentStore`: a row per visitor is the
   application's decision.
 - Migrations read the table names from the same params as the services. They are
-  registered by namespace, and `ConfigWiringTest` runs that recipe.
+  registered by namespace, and `MigrationTest` runs that recipe.
+- `DocumentationTest` holds every `use` of the README, `llms.txt` and the skill against
+  the installed classes, and `ConfigWiringTest` runs the DI recipe of the README as it
+  is written there.
 - Database tests drop their tables: run them only against a server of your own
   (`AB_TESTING_DB_DSN`), never a shared one.
 - Code: `declare(strict_types=1)`, `final readonly class`, `#[\Override]`,

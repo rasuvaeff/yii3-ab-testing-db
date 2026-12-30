@@ -12,7 +12,8 @@ New code on `rasuvaeff/ab-testing`. See UPGRADE.md.
   `cache_key`. An unknown one throws.
 - States `draft`, `running`, `stopped`, and a revision that refuses a change made over
   somebody else's.
-- Commands `ab-testing:create`, `enable`, `disable`, `reweight`, `target`, `list`.
+- Commands `ab-testing:create`, `update`, `enable`, `disable`, `reweight`, `target`,
+  `list`.
 - The definition survives the table unchanged on SQLite, PostgreSQL, MySQL and MariaDB;
   all tests run on each.
 

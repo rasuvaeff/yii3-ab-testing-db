@@ -60,6 +60,7 @@ The package binds `ExperimentProvider`. Remove your own binding of it, if there 
 ./yii ab-testing:target checkout everyone
 ./yii ab-testing:list
 ./yii ab-testing:disable checkout
+./yii ab-testing:update checkout '{"control":50,"green":50}' control 6 --run
 ```
 
 | Command | What it does |
@@ -69,10 +70,15 @@ The package binds `ExperimentProvider`. Remove your own binding of it, if there 
 | `ab-testing:disable <name> [revision]` | Everyone sees the fallback variant |
 | `ab-testing:reweight <name> <weights> [revision]` | New weights. Whoever has a variant keeps it while its weight is above zero |
 | `ab-testing:target <name> <rule> [revision]` | Who takes part; `everyone` removes the rule |
-| `ab-testing:list` | All experiments |
+| `ab-testing:update <name> <weights> <fallback> <revision>` | Writes the whole definition anew, as `create` would: `--targeting` and `--salt` that are left out take their defaults, not what the row has, and without `--run` the test is stopped. Repairs a row that is not valid |
+| `ab-testing:list` | Every row with its state, revision and salt. A row that is not a valid experiment is shown with the reason, and the command exits with an error |
 
 Every change raises the revision. Give the one you saw, and the command refuses when
-somebody has changed the experiment since.
+somebody has changed the experiment since. Without a revision `enable` and `disable`
+are never refused: the switch is one statement that reads nothing. `reweight` and
+`target` take the revision they read; when somebody changes the experiment in that
+moment, the command is refused like one with an old revision, nothing is overwritten,
+and it can be run again.
 
 New weights start a new count in the report: visitors drawn under different weights
 cannot be compared.
@@ -95,15 +101,37 @@ $record = $experiments->enable('checkout', expectedRevision: $record->revision);
 
 | Method of `DbExperimentRepository` | Answer |
 |---|---|
-| `create($experiment)` | `ExperimentRecord`. Throws `ExperimentAlreadyExistsException` |
-| `update($experiment, $expectedRevision)` | Replaces the whole definition |
-| `enable()`, `disable()`, `reweight()`, `target()` | Change one thing. Without `expectedRevision` the change applies to whatever is there |
-| `get($name)`, `list()` | Records, never from the cache |
-| `getExperiments()` | What the application reads, through the cache |
+| `create($experiment)` | `ExperimentRecord`. Throws `ExperimentAlreadyExistsException` when there is a row with the name; any other failure of the database comes as it is |
+| `update($experiment, $expectedRevision)` | Replaces the whole definition, whatever the row holds: this is how a row that is not valid is repaired |
+| `enable()`, `disable()` | The switch: one statement that does not read the definition. Without `expectedRevision` it is never refused. For a row that is not valid the answer is an `InvalidExperimentRecord`, and the row is switched all the same |
+| `reweight()`, `target()` | Change one thing. Without `expectedRevision` they take the revision they read, and a change made by somebody else in that moment is a conflict |
+| `get($name)` | The record, never from the cache. Throws `InvalidExperimentException` with the reason when the row is not valid |
+| `list()` | Every row, never from the cache: an `ExperimentRecord`, or an `InvalidExperimentRecord` for a row that is not valid |
+| `getExperiments()` | What the application reads, through the cache, without the rows that are not valid |
 
 A change of an experiment that does not exist throws `ExperimentNotFoundException`, an
 old revision `RevisionConflictException`. `ExperimentRecord` holds `experiment`,
-`state` (`draft`, `running`, `stopped`) and `revision`.
+`state` (`draft`, `running`, `stopped`) and `revision`; `InvalidExperimentRecord` holds
+`name`, `reason`, `state` as it is stored and `revision`.
+
+### A row that is not a valid experiment
+
+A row edited by hand, or written by a version of the library that allowed more, may be
+no valid experiment. It does not take the others down: the application gets every
+experiment but this one. For this one `assign()` of the core throws
+`UnknownExperimentException` and `tryAssign()` answers null: the core asks for all
+experiments at once and has no place for a reason. The reason is told elsewhere:
+
+- `./yii ab-testing:list` shows the row with the reason and exits with an error;
+- the PSR-3 logger of the application, when one is bound, gets an error every time the
+  definitions are read;
+- `get($name)` throws `InvalidExperimentException`, and `list()` has an
+  `InvalidExperimentRecord` in the place of the row.
+
+`disable` and `enable` work on such a row. `reweight` and `target` need the definition
+and refuse. `./yii ab-testing:update <name> <weights> <fallback> <revision>`, or
+`update()` in the code, writes a whole definition over the row without reading it. Only
+a row whose name is not a name of an experiment has to be deleted with SQL.
 
 ### The same variant on every device
 
@@ -112,7 +140,7 @@ user, bind the store and tell the middleware who is signed in:
 
 ```php
 // config/common/di/ab-testing.php
-use Rasuvaeff\AbTesting\Storage\AssignmentStore;
+use Rasuvaeff\AbTesting\AssignmentStore;
 use Rasuvaeff\AbTesting\Web\UserIdProvider;
 use Rasuvaeff\Yii3AbTestingDb\DbAssignmentStore;
 
@@ -125,6 +153,13 @@ return [
 It costs a query per experiment on a page and a row per participant, guests included.
 Rows do not expire: call `deleteExperiment($name)` when a test is over.
 
+With the param `transferOnSignIn` of `rasuvaeff/yii3-ab-testing` a visitor who signs in
+keeps the variants seen as a guest: the middleware calls
+`DbAssignmentStore::transfer($guest, $user)`. The rows of the guest become rows of the
+user and are deleted; in an experiment where the user has a variant already, that one
+stays. A row written for the guest while the transfer runs, by another tab, stays with
+the guest: the next transfer takes it, and `forget($guest)` deletes it.
+
 ### Params
 
 | Param | Default | Meaning |
@@ -133,12 +168,22 @@ Rows do not expire: call `deleteExperiment($name)` when a test is over.
 | `table` | `ab_experiments` | The definitions |
 | `assignments_table` | `ab_assignments` | The kept variants |
 | `cache_ttl` | `60` | Seconds in the PSR-16 cache of the application. `0` reads the table on every request |
-| `cache_key` | `null` | Set it when two databases share a cache |
+| `cache_key` | `null` | Set it when two databases share a cache. Not empty, and none of `{}()/\@:` |
 
-The migrations take the names from here too. A change through the repository or a
-command drops the cached rows at once, on every server that shares the cache; a row
-edited by hand is seen after `cache_ttl`. A cache that does not answer is not an error:
-the table is read.
+The migrations take the names from here too. A param that is misspelt or of a wrong
+type is an error that names it.
+
+A change through the repository or a command drops the cached rows at once, on every
+server that shares the cache; a row edited by hand is seen after `cache_ttl`. A cache
+that does not answer is not an error: the table is read.
+
+A change made inside a transaction of yours (`$db->transaction()`,
+`beginTransaction()`) is different: nobody but you knows when it is committed, and a
+page view in between would cache what was true before it. So such a change turns the
+cache off for `cache_ttl` seconds: every request reads the table, and the change is
+seen with the commit. The price is those uncached reads, also when the transaction is
+rolled back. A transaction that stays open for longer than `cache_ttl` after the change
+is not covered: the previous state may be cached once more.
 
 ### Tables
 
@@ -146,11 +191,9 @@ the table is read.
 `fallback_variant`, `salt`, `revision`, `created_at`, `updated_at`.
 `ab_assignments`: `experiment`, `subject_id`, `variant`, `salt_fingerprint`,
 `allocation_id`, `stored_at`. Times are UTC text of one form on every server.
-The migrations are `M261229000000CreateAbExperiments` and
+Both tables have a primary key: `name`, and (`experiment`, `subject_id`) with an index
+of `subject_id` beside it. The migrations are `M261229000000CreateAbExperiments` and
 `M261229000001CreateAbAssignments`.
-
-A row that is edited by hand and is not valid throws `InvalidExperimentException`: a
-test that quietly runs on other weights is worse.
 
 ## Security
 

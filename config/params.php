@@ -8,6 +8,7 @@ use Rasuvaeff\Yii3AbTestingDb\Console\EnableExperimentCommand;
 use Rasuvaeff\Yii3AbTestingDb\Console\ListExperimentsCommand;
 use Rasuvaeff\Yii3AbTestingDb\Console\ReweightExperimentCommand;
 use Rasuvaeff\Yii3AbTestingDb\Console\TargetExperimentCommand;
+use Rasuvaeff\Yii3AbTestingDb\Console\UpdateExperimentCommand;
 
 return [
     'yiisoft/yii-console' => [
@@ -18,6 +19,7 @@ return [
             'ab-testing:list' => ListExperimentsCommand::class,
             'ab-testing:reweight' => ReweightExperimentCommand::class,
             'ab-testing:target' => TargetExperimentCommand::class,
+            'ab-testing:update' => UpdateExperimentCommand::class,
         ],
     ],
     'rasuvaeff/yii3-ab-testing-db' => [

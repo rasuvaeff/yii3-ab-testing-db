@@ -15,16 +15,17 @@ use Rasuvaeff\Yii3AbTestingDb\DbAssignmentStore;
 use Rasuvaeff\Yii3AbTestingDb\DbExperimentRepository;
 use Rasuvaeff\Yii3AbTestingDb\Migration\M261229000000CreateAbExperiments;
 use Rasuvaeff\Yii3AbTestingDb\Migration\M261229000001CreateAbAssignments;
-use Yiisoft\Cache\ArrayCache;
 use Yiisoft\Db\Cache\SchemaCache;
 use Yiisoft\Db\Migration\Informer\NullMigrationInformer;
 use Yiisoft\Db\Migration\MigrationBuilder;
 use Yiisoft\Db\Sqlite\Connection;
 use Yiisoft\Db\Sqlite\Driver;
+use Yiisoft\Test\Support\SimpleCache\MemorySimpleCache;
 
 require __DIR__ . '/../vendor/autoload.php';
 
-$db = new Connection(new Driver('sqlite::memory:'), new SchemaCache(new ArrayCache()));
+// any PSR-16 cache does, such as yiisoft/cache in an application; this one comes with the dev tools
+$db = new Connection(new Driver('sqlite::memory:'), new SchemaCache(new MemorySimpleCache()));
 $builder = new MigrationBuilder($db, new NullMigrationInformer());
 (new M261229000000CreateAbExperiments())->up($builder); // ./yii migrate:up in an application
 (new M261229000001CreateAbAssignments())->up($builder);

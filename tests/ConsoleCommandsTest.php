@@ -14,8 +14,10 @@ use Rasuvaeff\Yii3AbTestingDb\Console\ExperimentCommand;
 use Rasuvaeff\Yii3AbTestingDb\Console\ListExperimentsCommand;
 use Rasuvaeff\Yii3AbTestingDb\Console\ReweightExperimentCommand;
 use Rasuvaeff\Yii3AbTestingDb\Console\TargetExperimentCommand;
+use Rasuvaeff\Yii3AbTestingDb\Console\UpdateExperimentCommand;
 use Rasuvaeff\Yii3AbTestingDb\DbExperimentRepository;
 use Rasuvaeff\Yii3AbTestingDb\Exception\RevisionConflictException;
+use Rasuvaeff\Yii3AbTestingDb\ExperimentState;
 use Rasuvaeff\Yii3AbTestingDb\Tests\Support\Database;
 use Symfony\Component\Console\Application;
 use Symfony\Component\Console\Input\ArrayInput;
@@ -40,6 +42,7 @@ use Yiisoft\Db\Connection\ConnectionInterface;
 #[Covers(ListExperimentsCommand::class)]
 #[Covers(ReweightExperimentCommand::class)]
 #[Covers(TargetExperimentCommand::class)]
+#[Covers(UpdateExperimentCommand::class)]
 final class ConsoleCommandsTest
 {
     private ConnectionInterface $db;
@@ -61,7 +64,7 @@ final class ConsoleCommandsTest
         $commands = (require __DIR__ . '/../config/params.php')['yiisoft/yii-console']['commands'];
 
         foreach ($commands as $name => $class) {
-            $command = \in_array($class, [CreateExperimentCommand::class, TargetExperimentCommand::class], strict: true)
+            $command = \in_array($class, [CreateExperimentCommand::class, TargetExperimentCommand::class, UpdateExperimentCommand::class], strict: true)
                 ? new $class($this->repository, new RuleParser())
                 : new $class($this->repository);
             Assert::same($command->getName(), $name);
@@ -86,11 +89,11 @@ final class ConsoleCommandsTest
             "Experiment \"checkout\" is running, revision 4\n",
         );
         Assert::same($this->run('ab-testing:list'), <<<'TEXT'
-            +----------+---------+----------+---------------------------+----------+---------------------------------------------------------+
-            | Name     | State   | Revision | Variants                  | Fallback | Targeting                                               |
-            +----------+---------+----------+---------------------------+----------+---------------------------------------------------------+
-            | checkout | running | 4        | {"control":20,"green":80} | control  | {"type":"attribute","attribute":"country","value":"DE"} |
-            +----------+---------+----------+---------------------------+----------+---------------------------------------------------------+
+            +----------+---------+----------+---------------------------+----------+----------+---------------------------------------------------------+
+            | Name     | State   | Revision | Variants                  | Fallback | Salt     | Targeting                                               |
+            +----------+---------+----------+---------------------------+----------+----------+---------------------------------------------------------+
+            | checkout | running | 4        | {"control":20,"green":80} | control  | checkout | {"type":"attribute","attribute":"country","value":"DE"} |
+            +----------+---------+----------+---------------------------+----------+----------+---------------------------------------------------------+
 
             TEXT);
         Assert::same($this->run('ab-testing:target checkout everyone'), "Experiment \"checkout\" is running, revision 5\n");
@@ -146,6 +149,9 @@ final class ConsoleCommandsTest
         yield 'revision has a tail' => ['ab-testing:enable search 1x', InvalidArgumentException::class, 'Revision must be a number, got "1x"'];
         yield 'revision has a head' => ['ab-testing:enable search x1', InvalidArgumentException::class, 'Revision must be a number, got "x1"'];
         yield 'old revision' => ['ab-testing:enable search 7', RevisionConflictException::class, 'Experiment "search" is not at revision 7'];
+        yield 'old revision of an update' => ['ab-testing:update search \'{"control":1}\' control 7', RevisionConflictException::class, 'Experiment "search" is not at revision 7'];
+        yield 'update with wrong weights' => ['ab-testing:update search control:1 control 1', InvalidArgumentException::class, 'Variants must be a JSON object, got: control:1'];
+        yield 'update with wrong targeting' => ['ab-testing:update search \'{"control":1}\' control 1 --targeting=DE', InvalidArgumentException::class, 'Targeting must be a JSON object, got: DE'];
     }
 
     /**
@@ -159,13 +165,117 @@ final class ConsoleCommandsTest
         $this->console->run(new ArrayInput(['ab-testing:disable', 'name' => 'checkout', 'revision' => 7]), new BufferedOutput());
     }
 
-    public function theListFindsABrokenRow(): void
+    /**
+     * The list is how an operator learns that a row is not a valid experiment, and why: it
+     * shows the other rows too, and exits with an error for whoever runs it as a check.
+     */
+    public function theListShowsARowThatIsNotValidAndFails(): void
+    {
+        $this->run('ab-testing:create banner \'{"control":1}\' control --salt=b');
+        $this->run('ab-testing:create checkout \'{"control":1}\' control --run');
+        $this->db->createCommand()->update('ab_experiments', ['variants' => 'control'], ['name' => 'checkout'])->execute();
+        $output = new BufferedOutput();
+
+        Assert::same($this->console->run(new StringInput('ab-testing:list'), $output), 1);
+        // the last border is drawn differently by the versions of symfony/console
+        $lines = explode("\n", $output->fetch());
+
+        Assert::same(\array_slice($lines, 1, 1), ['| Name     | State               | Revision | Variants      | Fallback | Salt     | Targeting |']);
+        Assert::same(\array_slice($lines, 3, 2), [
+            '| banner   | draft               | 1        | {"control":1} | control  | b        | everyone  |',
+            '| checkout | not valid (running) | 1        | column "variants" cannot be read                |',
+        ]);
+    }
+
+    /**
+     * The kill switch does not read the definition. The operator is told that there is more to do.
+     */
+    public function aRowThatIsNotValidIsSwitchedAndThenReplaced(): void
+    {
+        $this->run('ab-testing:create checkout \'{"control":1}\' control --run');
+        $this->db->createCommand()->update('ab_experiments', ['variants' => 'control'])->execute();
+
+        Assert::same(
+            $this->run('ab-testing:disable checkout'),
+            'Experiment "checkout" is stopped, revision 2, but its row is not a valid experiment and the application '
+            . "does not get it: column \"variants\" cannot be read. Replace it with ab-testing:update\n",
+        );
+        Assert::same(
+            $this->run('ab-testing:update checkout \'{"control":1,"green":3}\' green 2 --run --salt=round-2 --targeting=\'{"type":"in","attribute":"country","values":["DE"]}\''),
+            "Experiment \"checkout\" is running, revision 3\n",
+        );
+        $experiment = $this->repository->get('checkout')->experiment;
+
+        Assert::same($experiment->variants, ['control' => 1, 'green' => 3]);
+        Assert::same($experiment->fallbackVariant, 'green');
+        Assert::same($experiment->salt, 'round-2');
+        Assert::same($experiment->targeting?->toArray()['type'], 'in');
+    }
+
+    /**
+     * It writes what `create` would have written: what is left out is the default, not what
+     * the row has.
+     */
+    public function anUpdateReplacesEverything(): void
+    {
+        $this->run('ab-testing:create checkout \'{"control":1}\' control --run --salt=round-2 --targeting=\'{"type":"in","attribute":"country","values":["DE"]}\'');
+
+        Assert::same(
+            $this->run('ab-testing:update checkout \'{"green":1}\' green 1'),
+            "Experiment \"checkout\" is stopped, revision 2\n",
+        );
+        $experiment = $this->repository->get('checkout')->experiment;
+
+        Assert::same($experiment->variants, ['green' => 1]);
+        Assert::same($experiment->salt, 'checkout');
+        Assert::null($experiment->targeting);
+    }
+
+    /**
+     * Another command or a scheduler calls this one, and gives the flag as it likes.
+     */
+    #[DataProvider('flagsProvider')]
+    public function theRunFlagMayComeAsANumber(mixed $flag, ExperimentState $created, ExperimentState $updated): void
+    {
+        $definition = ['name' => 'checkout', 'variants' => '{"control":1}', 'fallback' => 'control', '--run' => $flag];
+        $this->console->run(new ArrayInput(['ab-testing:create', ...$definition]), new BufferedOutput());
+        Assert::same($this->repository->get('checkout')->state, $created);
+
+        $this->repository->enable('checkout');
+        $this->console->run(new ArrayInput(['ab-testing:update', ...$definition, 'revision' => 2]), new BufferedOutput());
+        Assert::same($this->repository->get('checkout')->state, $updated);
+    }
+
+    public static function flagsProvider(): iterable
+    {
+        yield 'true' => [true, ExperimentState::Running, ExperimentState::Running];
+        yield 'one' => [1, ExperimentState::Running, ExperimentState::Running];
+        yield 'one as text' => ['1', ExperimentState::Running, ExperimentState::Running];
+        yield 'false' => [false, ExperimentState::Draft, ExperimentState::Stopped];
+        yield 'zero' => [0, ExperimentState::Draft, ExperimentState::Stopped];
+    }
+
+    public function anUpdateNeedsARevision(): void
     {
         $this->run('ab-testing:create checkout \'{"control":1}\' control');
-        $this->db->createCommand()->update('ab_experiments', ['variants' => 'control'])->execute();
-        Expect::exception(InvalidExperimentException::class);
+        $definition = ['name' => 'checkout', 'variants' => '{"green":1}', 'fallback' => 'green'];
+        $refused = [];
 
-        $this->run('ab-testing:list');
+        foreach ([['revision' => null], ['revision' => [1]], ['revision' => 'x'], []] as $revision) {
+            try {
+                $this->console->run(new ArrayInput(['ab-testing:update', ...$definition, ...$revision]), new BufferedOutput());
+            } catch (\Throwable $failure) {
+                $refused[] = $failure->getMessage();
+            }
+        }
+
+        Assert::same($refused, [
+            'Revision must be a number, got nothing',
+            'Revision must be a number, got nothing',
+            'Revision must be a number, got "x"',
+            'Not enough arguments (missing: "revision").',
+        ]);
+        Assert::same($this->repository->get('checkout')->revision, 1);
     }
 
     private function run(string $command): string

@@ -5,11 +5,15 @@ declare(strict_types=1);
 namespace Rasuvaeff\Yii3AbTestingDb\Console;
 
 use InvalidArgumentException;
+use Rasuvaeff\AbTesting\Experiment;
+use Rasuvaeff\AbTesting\Targeting\RuleParser;
 use Rasuvaeff\Yii3AbTestingDb\DbExperimentRepository;
 use Rasuvaeff\Yii3AbTestingDb\ExperimentRecord;
+use Rasuvaeff\Yii3AbTestingDb\InvalidExperimentRecord;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputArgument;
 use Symfony\Component\Console\Input\InputInterface;
+use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
 
 /**
@@ -25,12 +29,27 @@ abstract class ExperimentCommand extends Command
         parent::__construct();
     }
 
-    abstract protected function change(InputInterface $input): ExperimentRecord;
+    abstract protected function change(InputInterface $input): ExperimentRecord|InvalidExperimentRecord;
 
     #[\Override]
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
         $record = $this->change($input);
+
+        if ($record instanceof InvalidExperimentRecord) {
+            // the switch works on a row that cannot be read, and the operator has to know about the row
+            $output->writeln(sprintf(
+                'Experiment "%s" is %s, revision %d, but its row is not a valid experiment and the application '
+                . 'does not get it: %s. Replace it with ab-testing:update',
+                $record->name,
+                $record->state,
+                $record->revision,
+                $record->reason,
+            ));
+
+            return self::SUCCESS;
+        }
+
         $output->writeln(sprintf(
             'Experiment "%s" is %s, revision %d',
             $record->experiment->name,
@@ -41,13 +60,40 @@ abstract class ExperimentCommand extends Command
         return self::SUCCESS;
     }
 
-    final protected function addRevisionArgument(): void
+    /**
+     * The arguments and options of a whole definition, for the commands that write one.
+     *
+     * @param string $run what `--run` means for the command
+     */
+    final protected function addDefinition(string $run): void
     {
-        $this->addArgument(
-            'revision',
-            InputArgument::OPTIONAL,
-            'Refuse if the experiment is not at this revision; without it the change applies to whatever is there',
+        $this
+            ->addArgument('name', InputArgument::REQUIRED, 'Name of the experiment')
+            ->addArgument('variants', InputArgument::REQUIRED, 'Weights as JSON: {"control":50,"green":50}')
+            ->addArgument('fallback', InputArgument::REQUIRED, 'Variant for those who do not take part')
+            ->addOption('targeting', null, InputOption::VALUE_REQUIRED, 'Rule as JSON: {"type":"attribute","attribute":"country","value":"DE"}')
+            ->addOption('salt', null, InputOption::VALUE_REQUIRED, 'Salt of the draw, the name by default')
+            ->addOption('run', null, InputOption::VALUE_NONE, $run);
+    }
+
+    final protected function definition(InputInterface $input, RuleParser $rules): Experiment
+    {
+        $targeting = $this->option($input, 'targeting');
+
+        return new Experiment(
+            name: $this->argument($input, 'name'),
+            variants: self::json($this->argument($input, 'variants'), 'Variants'),
+            fallbackVariant: $this->argument($input, 'fallback'),
+            // another command or a scheduler passes 1 or '1' for the flag
+            enabled: (bool) $input->getOptions()['run'],
+            salt: $this->option($input, 'salt'),
+            targeting: $targeting === null ? null : $rules->parse(self::json($targeting, 'Targeting')),
         );
+    }
+
+    final protected function addRevisionArgument(string $description): void
+    {
+        $this->addArgument('revision', InputArgument::OPTIONAL, $description);
     }
 
     final protected function revision(InputInterface $input): ?int

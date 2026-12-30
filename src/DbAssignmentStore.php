@@ -73,7 +73,13 @@ final readonly class DbAssignmentStore implements TransferableAssignmentStore
     }
 
     /**
-     * Rows of `$from` are deleted: a visitor who has signed in is known by the user id.
+     * The rows of `$from` go to `$to` and are deleted: a visitor who has signed in is known
+     * by the user id. In an experiment where `$to` has a variant already it stays, and the
+     * row of `$from` is deleted all the same.
+     *
+     * Only the rows that were read are deleted. One that is written for `$from` while the
+     * transfer runs, by another tab of the visitor, stays where it is: the next transfer
+     * takes it, {@see forget()} deletes it.
      */
     #[\Override]
     public function transfer(string $from, string $to): void
@@ -90,9 +96,9 @@ final readonly class DbAssignmentStore implements TransferableAssignmentStore
                 $this->db->createCommand()
                     ->upsert($this->table, ['subject_id' => $to] + $row, updateColumns: false)
                     ->execute();
+                // the whole row is the condition: what has changed since it was read is not it
+                $this->db->createCommand()->delete($this->table, $row)->execute();
             }
-
-            $this->forget($from);
         });
     }
 

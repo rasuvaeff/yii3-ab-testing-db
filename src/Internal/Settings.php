@@ -42,12 +42,27 @@ final readonly class Settings
             $prefix . self::string('assignments_table', $params['assignments_table'] ?? 'ab_assignments'),
         );
         $this->cacheTtl = self::seconds($params['cache_ttl'] ?? 60);
-        $this->cacheKey = isset($params['cache_key']) ? self::string('cache_key', $params['cache_key']) : null;
+        $this->cacheKey = isset($params['cache_key']) ? self::cacheKey($params['cache_key']) : null;
     }
 
     private static function string(string $param, mixed $value): string
     {
         return \is_string($value) ? $value : throw self::invalid($param, 'a string', $value);
+    }
+
+    /**
+     * PSR-16 reserves these characters, and a cache refuses an empty key too. A cache that
+     * refuses is taken for one that is down: there would be no cache and no error.
+     */
+    private static function cacheKey(mixed $value): string
+    {
+        $key = self::string('cache_key', $value);
+
+        return preg_match('/^[^{}()\/\\\\@:]+\z/', $key) === 1 ? $key : throw new InvalidArgumentException(sprintf(
+            'Param "%s.cache_key" must not be empty or hold any of {}()/\@:, got "%s"',
+            self::ROOT,
+            $key,
+        ));
     }
 
     private static function seconds(mixed $value): int

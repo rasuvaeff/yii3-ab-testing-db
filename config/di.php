@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Psr\Clock\ClockInterface;
 use Psr\Container\ContainerInterface;
+use Psr\Log\LoggerInterface;
 use Psr\SimpleCache\CacheInterface;
 use Rasuvaeff\AbTesting\ExperimentProvider;
 use Rasuvaeff\AbTesting\Targeting\RuleParser;
@@ -35,6 +36,7 @@ return [
         cacheTtl: $settings()->cacheTtl,
         cacheKey: $settings()->cacheKey,
         clock: $optional($container, ClockInterface::class),
+        logger: $optional($container, LoggerInterface::class),
     ),
     DbAssignmentStore::class => static fn (
         ConnectionInterface $db,

@@ -67,29 +67,41 @@ final class MigrationTest
     }
 
     /**
-     * One row per subject is what `put()` and `transfer()` rely on; the other index is for
-     * erasing a subject without reading the table.
+     * One row per subject is what `put()` and `transfer()` rely on. It is the primary key
+     * and not a unique index: a table in a logical replication of PostgreSQL cannot be
+     * written without one, and MySQL with `sql_require_primary_key` does not create it. The
+     * index is for erasing a subject without reading the table.
      */
     #[DataProvider('schemasProvider')]
-    public function assignmentsHaveTheirIndexes(string $schema): void
+    public function assignmentsHaveAPrimaryKeyAndAnIndexOfTheSubject(string $schema): void
     {
         $db = Database::empty();
         $table = $schema === '' ? 'shop_assignments' : self::schemaOf($db) . '.shop_assignments';
         $this->apply($db, [AbAssignmentsTableName::class => new AbAssignmentsTableName($table)]);
+        // the schema reader of SQLite knows no schemas
+        $name = str_replace('main.', '', $table);
         $indexes = [];
 
-        // the schema reader of SQLite knows no schemas
-        foreach ($db->getSchema()->getTableIndexes(str_replace('main.', '', $table)) as $index) {
-            $indexes[$index->name] = [$index->columnNames, $index->isUnique];
+        foreach ($db->getSchema()->getTableIndexes($name) as $index) {
+            // a server names the index of the key itself
+            $indexes[$index->isPrimaryKey ? 0 : $index->name] = [$index->columnNames, $index->isUnique];
         }
 
         ksort($indexes);
-        $prefix = str_replace('.', '_', $table);
 
         Assert::same($indexes, [
-            $prefix . '_subject' => [['subject_id'], false],
-            $prefix . '_uq' => [['experiment', 'subject_id'], true],
+            0 => [['experiment', 'subject_id'], true],
+            str_replace('.', '_', $table) . '_subject' => [['subject_id'], false],
         ]);
+        Assert::same($db->getTableSchema($name, refresh: true)?->getPrimaryKey(), ['experiment', 'subject_id']);
+    }
+
+    public function experimentsHaveAPrimaryKey(): void
+    {
+        $db = Database::empty();
+        $this->apply($db, []);
+
+        Assert::same($db->getTableSchema('ab_experiments', refresh: true)?->getPrimaryKey(), ['name']);
     }
 
     public static function schemasProvider(): iterable

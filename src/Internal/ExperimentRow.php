@@ -13,6 +13,7 @@ use Rasuvaeff\AbTesting\Targeting\RuleParser;
 use Rasuvaeff\AbTesting\Targeting\TargetingRule;
 use Rasuvaeff\Yii3AbTestingDb\ExperimentRecord;
 use Rasuvaeff\Yii3AbTestingDb\ExperimentState;
+use Rasuvaeff\Yii3AbTestingDb\InvalidExperimentRecord;
 
 /**
  * An experiment as a row of the table and back.
@@ -23,61 +24,145 @@ final readonly class ExperimentRow
 {
     public const string DATE_FORMAT = 'Y-m-d H:i:s.u';
 
-    /** 1.0 must not come back as 1: they are different values for targeting. */
-    public const int JSON_FLAGS = JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES;
+    private const int JSON_FLAGS = JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES;
 
     public function __construct(private RuleParser $rules) {}
 
     /**
-     * @return array{state: string, variants: string, fallback_variant: string, salt: string, targeting: ?string}
+     * The definition; the state is the business of the repository.
+     *
+     * @return array{variants: string, fallback_variant: string, salt: string, targeting: ?string}
      */
-    public function encode(Experiment $experiment, ExperimentState $state): array
+    public function encode(Experiment $experiment): array
     {
         return [
-            'state' => $state->value,
-            'variants' => json_encode($experiment->variants, self::JSON_FLAGS),
+            'variants' => self::json($experiment->variants),
             'fallback_variant' => $experiment->fallbackVariant,
             'salt' => $experiment->salt,
             'targeting' => $experiment->targeting instanceof TargetingRule
-                ? json_encode($experiment->targeting->toArray(), self::JSON_FLAGS)
+                ? self::json($experiment->targeting->toArray())
                 : null,
         ];
     }
 
     /**
      * @param array<array-key, mixed> $row untrusted: the table can be edited by hand
+     */
+    public function read(array $row): ExperimentRecord|InvalidExperimentRecord
+    {
+        try {
+            $state = self::state($row) ?? throw self::unreadable('state');
+
+            return new ExperimentRecord(
+                experiment: new Experiment(
+                    name: self::text($row, 'name'),
+                    variants: self::decoded($row, 'variants'),
+                    fallbackVariant: self::text($row, 'fallback_variant'),
+                    enabled: $state === ExperimentState::Running,
+                    salt: self::text($row, 'salt'),
+                    targeting: isset($row['targeting']) ? $this->rules->parse(self::decoded($row, 'targeting')) : null,
+                ),
+                state: $state,
+                revision: self::revision($row) ?? throw self::unreadable('revision'),
+                createdAt: self::date($row, 'created_at') ?? throw self::unreadable('created_at'),
+                updatedAt: self::date($row, 'updated_at') ?? throw self::unreadable('updated_at'),
+            );
+        } catch (InvalidArgumentException $failure) {
+            return new InvalidExperimentRecord(
+                name: isset($row['name']) && \is_string($row['name']) ? $row['name'] : '',
+                reason: $failure->getMessage(),
+                state: isset($row['state']) && \is_string($row['state']) ? $row['state'] : '',
+                revision: self::revision($row) ?? 0,
+            );
+        }
+    }
+
+    /**
+     * @param array<array-key, mixed> $row
      *
      * @throws InvalidExperimentException
      */
     public function decode(array $row): ExperimentRecord
     {
-        try {
-            $state = ExperimentState::tryFrom(self::text($row, 'state')) ?? throw self::invalid('state');
+        $record = $this->read($row);
 
-            return new ExperimentRecord(
-                experiment: new Experiment(
-                    name: self::text($row, 'name'),
-                    variants: self::json($row, 'variants'),
-                    fallbackVariant: self::text($row, 'fallback_variant'),
-                    enabled: $state === ExperimentState::Running,
-                    salt: self::text($row, 'salt'),
-                    targeting: isset($row['targeting']) ? $this->rules->parse(self::json($row, 'targeting')) : null,
-                ),
-                state: $state,
-                revision: self::revision($row),
-                createdAt: self::date($row, 'created_at'),
-                updatedAt: self::date($row, 'updated_at'),
-            );
-        } catch (InvalidArgumentException $failure) {
-            throw new InvalidExperimentException(
-                message: sprintf(
-                    'Invalid row "%s" in the table of experiments: %s',
-                    isset($row['name']) && \is_string($row['name']) ? $row['name'] : '',
-                    $failure->getMessage(),
-                ),
-                previous: $failure,
-            );
+        return $record instanceof ExperimentRecord ? $record : throw new InvalidExperimentException(
+            sprintf('Invalid row "%s" in the table of experiments: %s', $record->name, $record->reason),
+        );
+    }
+
+    /**
+     * @param array<array-key, mixed> $row
+     */
+    public static function state(array $row): ?ExperimentState
+    {
+        return isset($row['state']) && \is_string($row['state']) ? ExperimentState::tryFrom($row['state']) : null;
+    }
+
+    /**
+     * @param array<array-key, mixed> $row
+     */
+    public static function revision(array $row): ?int
+    {
+        // a connection may be set up to return numbers as text
+        return isset($row['revision']) && \is_numeric($row['revision']) ? (int) $row['revision'] : null;
+    }
+
+    /**
+     * @param array<array-key, mixed> $row
+     */
+    public static function date(array $row, string $column): ?DateTimeImmutable
+    {
+        return isset($row[$column]) && \is_string($row[$column])
+            ? DateTimeImmutable::createFromFormat(self::DATE_FORMAT, $row[$column], new DateTimeZone('UTC')) ?: null
+            : null;
+    }
+
+    /**
+     * JSON that reads back as the very same values. Not `json_encode()` alone: that one
+     * prints a float by the `serialize_precision` of the running process, and 1.0 as 1.
+     */
+    public static function json(mixed $value): string
+    {
+        if (\is_float($value) && is_finite($value)) {
+            return self::float($value);
         }
+
+        if (!\is_array($value)) {
+            return json_encode($value, self::JSON_FLAGS);
+        }
+
+        if (array_is_list($value)) {
+            return '[' . implode(',', array_map(self::json(...), $value)) . ']';
+        }
+
+        $members = [];
+
+        /** @var mixed $member */
+        foreach ($value as $key => $member) {
+            $members[] = json_encode((string) $key, self::JSON_FLAGS) . ':' . self::json($member);
+        }
+
+        return '{' . implode(',', $members) . '}';
+    }
+
+    /**
+     * The shortest of the texts that read back as this number, with a mark of a float:
+     * 1.0 is not 1 for targeting.
+     */
+    private static function float(float $value): string
+    {
+        $text = '';
+
+        foreach ([15, 16, 17] as $digits) {
+            $text = sprintf('%.' . $digits . 'H', $value);
+
+            if ((float) $text === $value) {
+                break;
+            }
+        }
+
+        return strpbrk($text, '.E') === false ? $text . '.0' : $text;
     }
 
     /**
@@ -85,7 +170,7 @@ final readonly class ExperimentRow
      */
     private static function text(array $row, string $column): string
     {
-        return isset($row[$column]) && \is_string($row[$column]) ? $row[$column] : throw self::invalid($column);
+        return isset($row[$column]) && \is_string($row[$column]) ? $row[$column] : throw self::unreadable($column);
     }
 
     /**
@@ -93,35 +178,15 @@ final readonly class ExperimentRow
      *
      * @return array<array-key, mixed>
      */
-    private static function json(array $row, string $column): array
+    private static function decoded(array $row, string $column): array
     {
         /** @var mixed $value */
         $value = json_decode(self::text($row, $column), associative: true);
 
-        return \is_array($value) ? $value : throw self::invalid($column);
+        return \is_array($value) ? $value : throw self::unreadable($column);
     }
 
-    /**
-     * @param array<array-key, mixed> $row
-     */
-    private static function revision(array $row): int
-    {
-        // a connection may be set up to return numbers as text
-        return isset($row['revision']) && \is_numeric($row['revision'])
-            ? (int) $row['revision']
-            : throw self::invalid('revision');
-    }
-
-    /**
-     * @param array<array-key, mixed> $row
-     */
-    private static function date(array $row, string $column): DateTimeImmutable
-    {
-        return DateTimeImmutable::createFromFormat(self::DATE_FORMAT, self::text($row, $column), new DateTimeZone('UTC'))
-            ?: throw self::invalid($column);
-    }
-
-    private static function invalid(string $column): InvalidArgumentException
+    private static function unreadable(string $column): InvalidArgumentException
     {
         return new InvalidArgumentException(sprintf('column "%s" cannot be read', $column));
     }

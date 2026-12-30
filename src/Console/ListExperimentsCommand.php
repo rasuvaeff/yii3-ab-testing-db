@@ -8,14 +8,17 @@ use Rasuvaeff\AbTesting\Targeting\TargetingRule;
 use Rasuvaeff\Yii3AbTestingDb\DbExperimentRepository;
 use Rasuvaeff\Yii3AbTestingDb\ExperimentRecord;
 use Rasuvaeff\Yii3AbTestingDb\Internal\ExperimentRow;
+use Rasuvaeff\Yii3AbTestingDb\InvalidExperimentRecord;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Helper\Table;
+use Symfony\Component\Console\Helper\TableCell;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Output\OutputInterface;
 
 /**
- * Fails when a row is not a valid experiment, so it also checks a table edited by hand.
+ * Shows every row, and a row that is not a valid experiment with the reason. Exits with
+ * an error when there is such a row, so it also checks a table edited by hand.
  *
  * @api
  */
@@ -30,26 +33,42 @@ final class ListExperimentsCommand extends Command
     #[\Override]
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
+        $records = $this->experiments->list();
+
         (new Table($output))
-            ->setHeaders(['Name', 'State', 'Revision', 'Variants', 'Fallback', 'Targeting'])
-            ->setRows(array_map(static fn(ExperimentRecord $record): array => [
-                $record->experiment->name,
-                $record->state->value,
-                $record->revision,
-                self::json($record->experiment->variants),
-                $record->experiment->fallbackVariant,
-                $record->experiment->targeting instanceof TargetingRule ? self::json($record->experiment->targeting->toArray()) : 'everyone',
-            ], $this->experiments->list()))
+            ->setHeaders(['Name', 'State', 'Revision', 'Variants', 'Fallback', 'Salt', 'Targeting'])
+            ->setRows(array_map(self::row(...), $records))
             ->render();
 
-        return self::SUCCESS;
+        return array_filter($records, static fn(object $record): bool => $record instanceof InvalidExperimentRecord) === []
+            ? self::SUCCESS
+            : self::FAILURE;
     }
 
     /**
-     * @param array<array-key, mixed> $value
+     * @return list<int|string|TableCell>
      */
-    private static function json(array $value): string
+    private static function row(ExperimentRecord|InvalidExperimentRecord $record): array
     {
-        return json_encode($value, ExperimentRow::JSON_FLAGS);
+        if ($record instanceof InvalidExperimentRecord) {
+            return [
+                $record->name,
+                sprintf('not valid (%s)', $record->state),
+                $record->revision,
+                new TableCell($record->reason, ['colspan' => 4]),
+            ];
+        }
+
+        $experiment = $record->experiment;
+
+        return [
+            $experiment->name,
+            $record->state->value,
+            $record->revision,
+            ExperimentRow::json($experiment->variants),
+            $experiment->fallbackVariant,
+            $experiment->salt,
+            $experiment->targeting instanceof TargetingRule ? ExperimentRow::json($experiment->targeting->toArray()) : 'everyone',
+        ];
     }
 }
