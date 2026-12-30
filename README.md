@@ -164,25 +164,25 @@ the guest: the next transfer takes it, and `forget($guest)` deletes it.
 
 | Param | Default | Meaning |
 |---|---|---|
-| `table_prefix` | `''` | Put before both names |
+| `tablePrefix` | `''` | Put before both names |
 | `table` | `ab_experiments` | The definitions |
-| `assignments_table` | `ab_assignments` | The kept variants |
-| `cache_ttl` | `60` | Seconds in the PSR-16 cache of the application. `0` reads the table on every request |
-| `cache_key` | `null` | Set it when two databases share a cache. Not empty, and none of `{}()/\@:` |
+| `assignmentsTable` | `ab_assignments` | The kept variants |
+| `cacheTtl` | `60` | Seconds in the PSR-16 cache of the application. `0` reads the table on every request |
+| `cacheKey` | `null` | Set it when two databases share a cache. Not empty, and none of `{}()/\@:` |
 
 The migrations take the names from here too. A param that is misspelt or of a wrong
 type is an error that names it.
 
 A change through the repository or a command drops the cached rows at once, on every
-server that shares the cache; a row edited by hand is seen after `cache_ttl`. A cache
+server that shares the cache; a row edited by hand is seen after `cacheTtl`. A cache
 that does not answer is not an error: the table is read.
 
 A change made inside a transaction of yours (`$db->transaction()`,
 `beginTransaction()`) is different: nobody but you knows when it is committed, and a
 page view in between would cache what was true before it. So such a change turns the
-cache off for `cache_ttl` seconds: every request reads the table, and the change is
+cache off for `cacheTtl` seconds: every request reads the table, and the change is
 seen with the commit. The price is those uncached reads, also when the transaction is
-rolled back. A transaction that stays open for longer than `cache_ttl` after the change
+rolled back. A transaction that stays open for longer than `cacheTtl` after the change
 is not covered: the previous state may be cached once more.
 
 ### Tables

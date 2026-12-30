@@ -8,8 +8,8 @@ New code on `rasuvaeff/ab-testing`. See UPGRADE.md.
   no data migration.
 - **Breaking:** one `DbExperimentRepository` in place of the provider, the writer and
   the cache decorator; one `DbAssignmentStore`.
-- **Breaking:** new params `table_prefix`, `table`, `assignments_table`, `cache_ttl`,
-  `cache_key`. An unknown one throws.
+- **Breaking:** new params `tablePrefix`, `table`, `assignmentsTable`, `cacheTtl`,
+  `cacheKey`. An unknown one throws.
 - States `draft`, `running`, `stopped`, and a revision that refuses a change made over
   somebody else's.
 - Commands `ab-testing:create`, `update`, `enable`, `disable`, `reweight`, `target`,

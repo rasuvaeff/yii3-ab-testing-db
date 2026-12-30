@@ -36,11 +36,11 @@ final class SettingsTest
     public function takesTheParams(): void
     {
         $settings = new Settings([
-            'table_prefix' => 'shop_',
+            'tablePrefix' => 'shop_',
             'table' => 'experiments',
-            'assignments_table' => 'assignments',
-            'cache_ttl' => 0,
-            'cache_key' => 'shop',
+            'assignmentsTable' => 'assignments',
+            'cacheTtl' => 0,
+            'cacheKey' => 'shop',
         ]);
 
         Assert::same($settings->experimentsTable->value, 'shop_experiments');
@@ -55,7 +55,7 @@ final class SettingsTest
     #[DataProvider('cacheKeysProvider')]
     public function takesACacheKeyWithoutReservedCharacters(string $key): void
     {
-        Assert::same((new Settings(['cache_key' => $key]))->cacheKey, $key);
+        Assert::same((new Settings(['cacheKey' => $key]))->cacheKey, $key);
     }
 
     public static function cacheKeysProvider(): iterable
@@ -76,22 +76,22 @@ final class SettingsTest
     public static function invalidProvider(): iterable
     {
         $root = 'rasuvaeff/yii3-ab-testing-db';
-        $keys = "Params \"{$root}\" must be an array with the keys table_prefix, table, assignments_table, cache_ttl, cache_key only";
+        $keys = "Params \"{$root}\" must be an array with the keys tablePrefix, table, assignmentsTable, cacheTtl, cacheKey only";
 
         yield 'not an array' => ['on', $keys];
         yield 'misspelt key' => [['cache' => ['ttl' => 5]], $keys];
-        yield 'table_prefix' => [['table_prefix' => null, 'table' => false], "Param \"{$root}.table\" must be a string, got bool"];
-        yield 'assignments_table' => [['assignments_table' => 5], "Param \"{$root}.assignments_table\" must be a string, got 5"];
-        yield 'cache_ttl' => [['cache_ttl' => '60'], "Param \"{$root}.cache_ttl\" must be a number of seconds, 0 or more, got string"];
-        yield 'negative cache_ttl' => [['cache_ttl' => -1], "Param \"{$root}.cache_ttl\" must be a number of seconds, 0 or more, got -1"];
-        yield 'cache_key' => [['cache_key' => ['shop']], "Param \"{$root}.cache_key\" must be a string, got array"];
-        yield 'empty cache_key' => [['cache_key' => ''], "Param \"{$root}.cache_key\" must not be empty or hold any of {}()/\\@:, got \"\""];
+        yield 'tablePrefix' => [['tablePrefix' => null, 'table' => false], "Param \"{$root}.table\" must be a string, got bool"];
+        yield 'assignmentsTable' => [['assignmentsTable' => 5], "Param \"{$root}.assignmentsTable\" must be a string, got 5"];
+        yield 'cacheTtl' => [['cacheTtl' => '60'], "Param \"{$root}.cacheTtl\" must be a number of seconds, 0 or more, got string"];
+        yield 'negative cacheTtl' => [['cacheTtl' => -1], "Param \"{$root}.cacheTtl\" must be a number of seconds, 0 or more, got -1"];
+        yield 'cacheKey' => [['cacheKey' => ['shop']], "Param \"{$root}.cacheKey\" must be a string, got array"];
+        yield 'empty cacheKey' => [['cacheKey' => ''], "Param \"{$root}.cacheKey\" must not be empty or hold any of {}()/\\@:, got \"\""];
 
         foreach (['{', '}', '(', ')', '/', '\\', '@', ':'] as $reserved) {
             foreach (["shop{$reserved}ab", "shop{$reserved}", "{$reserved}shop"] as $key) {
-                yield "cache_key {$key}" => [
-                    ['cache_key' => $key],
-                    "Param \"{$root}.cache_key\" must not be empty or hold any of {}()/\\@:, got \"{$key}\"",
+                yield "cacheKey {$key}" => [
+                    ['cacheKey' => $key],
+                    "Param \"{$root}.cacheKey\" must not be empty or hold any of {}()/\\@:, got \"{$key}\"",
                 ];
             }
         }

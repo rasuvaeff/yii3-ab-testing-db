@@ -28,7 +28,7 @@ final readonly class Settings
 
     public function __construct(mixed $params)
     {
-        $keys = ['table_prefix', 'table', 'assignments_table', 'cache_ttl', 'cache_key'];
+        $keys = ['tablePrefix', 'table', 'assignmentsTable', 'cacheTtl', 'cacheKey'];
 
         if (!\is_array($params) || array_diff(array_keys($params), $keys) !== []) {
             throw new InvalidArgumentException(
@@ -36,13 +36,13 @@ final readonly class Settings
             );
         }
 
-        $prefix = self::string('table_prefix', $params['table_prefix'] ?? '');
+        $prefix = self::string('tablePrefix', $params['tablePrefix'] ?? '');
         $this->experimentsTable = new AbExperimentsTableName($prefix . self::string('table', $params['table'] ?? 'ab_experiments'));
         $this->assignmentsTable = new AbAssignmentsTableName(
-            $prefix . self::string('assignments_table', $params['assignments_table'] ?? 'ab_assignments'),
+            $prefix . self::string('assignmentsTable', $params['assignmentsTable'] ?? 'ab_assignments'),
         );
-        $this->cacheTtl = self::seconds($params['cache_ttl'] ?? 60);
-        $this->cacheKey = isset($params['cache_key']) ? self::cacheKey($params['cache_key']) : null;
+        $this->cacheTtl = self::seconds($params['cacheTtl'] ?? 60);
+        $this->cacheKey = isset($params['cacheKey']) ? self::cacheKey($params['cacheKey']) : null;
     }
 
     private static function string(string $param, mixed $value): string
@@ -56,10 +56,10 @@ final readonly class Settings
      */
     private static function cacheKey(mixed $value): string
     {
-        $key = self::string('cache_key', $value);
+        $key = self::string('cacheKey', $value);
 
         return preg_match('/^[^{}()\/\\\\@:]+\z/', $key) === 1 ? $key : throw new InvalidArgumentException(sprintf(
-            'Param "%s.cache_key" must not be empty or hold any of {}()/\@:, got "%s"',
+            'Param "%s.cacheKey" must not be empty or hold any of {}()/\@:, got "%s"',
             self::ROOT,
             $key,
         ));
@@ -67,7 +67,7 @@ final readonly class Settings
 
     private static function seconds(mixed $value): int
     {
-        return \is_int($value) && $value >= 0 ? $value : throw self::invalid('cache_ttl', 'a number of seconds, 0 or more', $value);
+        return \is_int($value) && $value >= 0 ? $value : throw self::invalid('cacheTtl', 'a number of seconds, 0 or more', $value);
     }
 
     private static function invalid(string $param, string $expected, mixed $actual): InvalidArgumentException

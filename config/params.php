@@ -24,13 +24,13 @@ return [
     ],
     'rasuvaeff/yii3-ab-testing-db' => [
         // put before both names; the migrations read the names from here too
-        'table_prefix' => '',
+        'tablePrefix' => '',
         'table' => 'ab_experiments',
-        'assignments_table' => 'ab_assignments',
+        'assignmentsTable' => 'ab_assignments',
         // seconds the definitions stay in the PSR-16 cache of the application, 0 reads the table
         // on every request; without a bound cache the table is read on every request too
-        'cache_ttl' => 60,
+        'cacheTtl' => 60,
         // null: derived from the name of the table; set it when two databases share a cache
-        'cache_key' => null,
+        'cacheKey' => null,
     ],
 ];

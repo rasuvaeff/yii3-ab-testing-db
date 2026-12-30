@@ -73,7 +73,7 @@ final class ConfigWiringTest
     {
         $cached = $this->container([CacheInterface::class => new MemorySimpleCache()])->get(ExperimentProvider::class);
         $notCached = $this->container([])->get(ExperimentProvider::class);
-        $switchedOff = $this->container([CacheInterface::class => new MemorySimpleCache()], ['cache_ttl' => 0])->get(ExperimentProvider::class);
+        $switchedOff = $this->container([CacheInterface::class => new MemorySimpleCache()], ['cacheTtl' => 0])->get(ExperimentProvider::class);
         $readings = static fn(): array => array_map(
             static fn(ExperimentProvider $provider): int => \count($provider->getExperiments()),
             [$cached, $notCached, $switchedOff],
@@ -155,7 +155,7 @@ final class ConfigWiringTest
 
     public function theNamesOfTheTablesComeFromTheParams(): void
     {
-        $container = $this->container([], ['table_prefix' => 'shop_', 'table' => 'experiments', 'assignments_table' => 'assignments']);
+        $container = $this->container([], ['tablePrefix' => 'shop_', 'table' => 'experiments', 'assignmentsTable' => 'assignments']);
 
         Assert::same($container->get(AbExperimentsTableName::class)->value, 'shop_experiments');
         Assert::same($container->get(AbAssignmentsTableName::class)->value, 'shop_assignments');

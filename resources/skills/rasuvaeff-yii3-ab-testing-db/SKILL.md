@@ -36,7 +36,7 @@ targeting rules are described in the skill `rasuvaeff-ab-testing`.
 | From an admin page | `DbExperimentRepository`, with the revision the operator saw; show `RevisionConflictException` as "somebody has changed it". `list()` has an `InvalidExperimentRecord` for a row that is not valid: show it with its `reason` |
 | In a release | A migration that calls `DbExperimentRepository::create()` |
 | Stop it now | `disable` without a revision: it is never refused, also on a row that is not valid |
-| Inside a transaction of your own | Works; the cache is off for `cache_ttl` seconds after it, because only you know when it is committed |
+| Inside a transaction of your own | Works; the cache is off for `cacheTtl` seconds after it, because only you know when it is committed |
 
 New weights start a new count in the report. To keep the count, leave the weights
 alone until the test is over.
@@ -54,8 +54,8 @@ has.
 | `UnknownExperimentException` for an experiment that is in the table, an error "is not a valid experiment and is left out" in the log | The row is not valid: edited by hand, or stored by an older version. `./yii ab-testing:list` tells why; `./yii ab-testing:update <name> <weights> <fallback> <revision>` or `DbExperimentRepository::update()` writes it anew. The other experiments are not affected |
 | `InvalidExperimentException` from `reweight`, `target` or `get()` | The same row: these read the definition. `disable` and `enable` do not, and work |
 | `RevisionConflictException` from `reweight` or `target` without a revision | Somebody changed the experiment in the same moment; nothing was overwritten, run it again |
-| The table is read on every request for a minute | A change was made inside a transaction: the cache is off for `cache_ttl` seconds |
-| `Param "…cache_key" must not be empty or hold any of {}()/\@:` | PSR-16 reserves these characters: choose another key |
+| The table is read on every request for a minute | A change was made inside a transaction: the cache is off for `cacheTtl` seconds |
+| `Param "…cacheKey" must not be empty or hold any of {}()/\@:` | PSR-16 reserves these characters: choose another key |
 | `migrate:up` finds nothing | The namespace is missing in `sourceNamespaces` |
 
 ## Never
