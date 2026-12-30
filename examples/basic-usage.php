@@ -2,26 +2,60 @@
 
 declare(strict_types=1);
 
-use Rasuvaeff\Yii3AbTesting\AbTesting;
-use Rasuvaeff\Yii3AbTesting\WeightedHashAssignmentStrategy;
-use Rasuvaeff\Yii3AbTestingDb\DbExperimentProvider;
-use Yiisoft\Db\Connection\ConnectionInterface;
+/**
+ * An operator starts, reweights and stops an experiment; the application follows. SQLite in
+ * memory, so nothing has to be running. Run: php examples/basic-usage.php
+ */
 
-/** @var ConnectionInterface $db */
-$db = require __DIR__ . '/bootstrap.php';
+use Rasuvaeff\AbTesting\AbTesting;
+use Rasuvaeff\AbTesting\AssignmentContext;
+use Rasuvaeff\AbTesting\Experiment;
+use Rasuvaeff\AbTesting\Targeting\RuleParser;
+use Rasuvaeff\Yii3AbTestingDb\DbAssignmentStore;
+use Rasuvaeff\Yii3AbTestingDb\DbExperimentRepository;
+use Rasuvaeff\Yii3AbTestingDb\Migration\M261229000000CreateAbExperiments;
+use Rasuvaeff\Yii3AbTestingDb\Migration\M261229000001CreateAbAssignments;
+use Yiisoft\Db\Cache\SchemaCache;
+use Yiisoft\Db\Migration\Informer\NullMigrationInformer;
+use Yiisoft\Db\Migration\MigrationBuilder;
+use Yiisoft\Db\Sqlite\Connection;
+use Yiisoft\Db\Sqlite\Driver;
+use Yiisoft\Test\Support\SimpleCache\MemorySimpleCache;
 
-$ab = new AbTesting(
-    provider: new DbExperimentProvider(db: $db),
-    strategy: new WeightedHashAssignmentStrategy(),
-);
+require __DIR__ . '/../vendor/autoload.php';
 
-foreach (['user-1', 'user-2', 'user-3'] as $userId) {
-    $assignment = $ab->assign(experiment: 'checkout-button', subjectId: $userId);
-    echo sprintf("checkout-button / %s -> %s\n", $userId, $assignment->variant);
-}
+// any PSR-16 cache does, such as yiisoft/cache in an application; this one comes with the dev tools
+$db = new Connection(new Driver('sqlite::memory:'), new SchemaCache(new MemorySimpleCache()));
+$builder = new MigrationBuilder($db, new NullMigrationInformer());
+(new M261229000000CreateAbExperiments())->up($builder); // ./yii migrate:up in an application
+(new M261229000001CreateAbAssignments())->up($builder);
 
-// Disabled experiment returns its fallback variant.
-$assignment = $ab->assign(experiment: 'pricing-page', subjectId: 'user-1');
-echo sprintf("pricing-page (disabled) / user-1 -> %s (fallback: %s)\n", $assignment->variant, $assignment->isFallback ? 'yes' : 'no');
+$experiments = new DbExperimentRepository($db);
+$abTesting = new AbTesting($experiments, store: new DbAssignmentStore($db));
+$phone = new AssignmentContext(attributes: ['device' => 'phone']);
+$show = static function (string $what) use ($abTesting, $phone): void {
+    $abTesting->experiments()->reset(); // the middleware does it for every request
+    $assignment = $abTesting->assign('checkout', 'user-1', $phone);
+    printf("%-28s %-8s %s\n", $what, $assignment->variant, $assignment->reason->value);
+};
 
-$db->close();
+$experiments->create(new Experiment(
+    name: 'checkout',
+    variants: ['control' => 0, 'green' => 100],
+    fallbackVariant: 'control',
+    enabled: false,
+    targeting: (new RuleParser())->parse(['type' => 'attribute', 'attribute' => 'device', 'value' => 'phone']),
+));
+$show('draft');
+
+$experiments->enable('checkout');
+$show('running');
+
+$experiments->reweight('checkout', ['control' => 99, 'green' => 1]);
+$show('new weights, same participant');
+
+$experiments->disable('checkout');
+$record = $experiments->get('checkout');
+$show('stopped');
+
+printf("%s is %s, revision %d\n", $record->experiment->name, $record->state->value, $record->revision);

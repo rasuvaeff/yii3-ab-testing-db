@@ -1,92 +1,67 @@
 ---
 name: rasuvaeff-yii3-ab-testing-db
 description: >-
-  Database-backed experiment definitions and server-side sticky assignments for
-  Yii3 A/B testing with rasuvaeff/yii3-ab-testing-db — DbExperimentProvider,
-  ExperimentRepository, DbAssignmentStore, migrations, revisions and lifecycle
-  state. Use when writing, reviewing or debugging experiment storage, the
-  write-side CLI, migrations, or sticky assignment persistence in a project
-  that has this package installed.
+  Keep A/B experiments in a database with rasuvaeff/yii3-ab-testing-db — the
+  ab-testing:* console commands, DbExperimentRepository, DbAssignmentStore,
+  ExperimentRecord, revisions and the migrations. Use when starting, reweighting,
+  targeting or stopping a test without a deploy, building an admin page for
+  experiments, keeping a variant for a signed-in user on every device, or debugging
+  "Duplicate key", a revision conflict, an experiment that became unknown, a row that
+  is not valid or a change that is not seen in a project that has this package
+  installed.
 ---
 
 # rasuvaeff/yii3-ab-testing-db
 
-Experiment definitions in a table, an operational repository with optimistic
-locking, and server-side sticky assignments. Namespace
-`Rasuvaeff\Yii3AbTestingDb\`.
+Experiments in the table `ab_experiments`, kept variants in `ab_assignments`. The API
+with examples is in `vendor/rasuvaeff/yii3-ab-testing-db/llms.txt`; experiments and
+targeting rules are described in the skill `rasuvaeff-ab-testing`.
 
-## Safety rules — verify these on every change
+## Set up
 
-1. **This backend owns the `ExperimentProvider` key.** Binding it from a second
-   source (an app-level `ConfigExperimentProvider`, or another backend) is a
-   `yiisoft/config` `Duplicate key` error, by design.
+1. Add `Rasuvaeff\Yii3AbTestingDb\Migration` to
+   `params['yiisoft/db-migration']['sourceNamespaces']`, run `./yii migrate:up`.
+2. Remove the application's binding of `ExperimentProvider` and the `experiments`
+   param: the package binds the provider.
+3. Only when a signed-in user must have one variant on all devices: bind
+   `Rasuvaeff\AbTesting\AssignmentStore::class => DbAssignmentStore::class` and a
+   `Rasuvaeff\AbTesting\Web\UserIdProvider`. With `transferOnSignIn` of
+   `rasuvaeff/yii3-ab-testing` the rows of the guest become rows of the user on sign-in.
 
-2. **An invalid row throws, never defaults.** Wrap core validation failures in
-   `InvalidExperimentRowException`; never silently skip a row or substitute a
-   value. A silently-dropped experiment looks exactly like "not configured" and
-   sends every visitor to their fallback.
+## Change an experiment
 
-3. **A revision is required (since 3.0).** A row without one throws. Without a
-   configuration identity a sticky store cannot tell a reweight from the
-   original definition and keeps serving a variant drawn from bucket boundaries
-   that no longer exist, and exposure deduplication loses its key — both
-   silently. The DB revision projects to core `configurationId` as
-   `db:<revision>`.
+| Want | Do |
+|---|---|
+| From a terminal | `./yii ab-testing:create`, `enable`, `reweight`, `target`, `disable`, `update`, `list` |
+| From an admin page | `DbExperimentRepository`, with the revision the operator saw; show `RevisionConflictException` as "somebody has changed it". `list()` has an `InvalidExperimentRecord` for a row that is not valid: show it with its `reason` |
+| In a release | A migration that calls `DbExperimentRepository::create()` |
+| Stop it now | `disable` without a revision: it is never refused, also on a row that is not valid |
+| Inside a transaction of your own | Works; the cache is off for `cacheTtl` seconds after it, because only you know when it is committed |
 
-4. **Never edit a released migration.** `yiisoft/db-migration` records applied
-   files, so an edit makes an installation that already applied it diverge from
-   one that has not, with nothing to notice. Change it with a NEW migration.
-   This is why `M260731000000` still carries an epoch `DEFAULT` on its timestamp
-   columns; new tables must not copy that default.
+New weights start a new count in the report. To keep the count, leave the weights
+alone until the test is over.
 
-5. **Every write is conditional on the caller's expected revision.** Increment
-   the revision and invalidate the cache only after the transaction commits.
-   Archive rather than delete: a deleted experiment's name and revision stop
-   being interpretable in historical events.
+`update` writes the whole definition anew: `--targeting`, `--salt` and `--run` that are
+left out take their defaults, not what the row has. `ab-testing:list` shows what the row
+has.
 
-6. **`subject_id` in `ab_assignments` is personal data** when it is a user id.
-   `forget()` and `deleteExperiment()` exist for erasure and cleanup, and
-   neither runs automatically — dropping analytics-relevant history is the
-   operator's decision.
+## Symptoms
 
-## Migrations register by namespace
+| Symptom | Cause |
+|---|---|
+| `Duplicate key` of `yiisoft/config` | `ExperimentProvider` is bound by another package too |
+| A change is not seen for a minute | The row was edited with SQL, or the servers do not share the cache |
+| `UnknownExperimentException` for an experiment that is in the table, an error "is not a valid experiment and is left out" in the log | The row is not valid: edited by hand, or stored by an older version. `./yii ab-testing:list` tells why; `./yii ab-testing:update <name> <weights> <fallback> <revision>` or `DbExperimentRepository::update()` writes it anew: copy `--salt` and `--targeting` from the list, or every subject is drawn again and everyone takes part. The other experiments are not affected |
+| `InvalidExperimentException` from `reweight`, `target` or `get()` | The same row: these read the definition. `disable` and `enable` do not, and work |
+| `RevisionConflictException` from `reweight` or `target` without a revision | Somebody changed the experiment in the same moment; nothing was overwritten, run it again |
+| The table is read on every request for a minute | A change was made inside a transaction: the cache is off for `cacheTtl` seconds |
+| `Param "…cacheKey" must not be empty or hold any of {}()/\@:` | PSR-16 reserves these characters: choose another key |
+| `migrate:up` finds nothing | The namespace is missing in `sourceNamespaces` |
 
-Requires `yiisoft/db-migration` ^2.1 (earlier versions matched the PSR-4 map by
-string prefix, landed inside `yii3-ab-testing` and silently found nothing):
+## Never
 
-```php
-// config/common/di/migration.php
-MigrationService::class => [
-    'setSourceNamespaces()' => [[
-        'App\\Migration',
-        'Rasuvaeff\\Yii3AbTestingDb\\Migration',
-    ]],
-],
-```
-
-The table name is a value object (`AbExperimentsTableName`,
-`AbAssignmentsTableName`) because `Injector::make()` resolves by name or type
-and never reads a container definition keyed by the migration's own class — a
-scalar `string $table` could not be configured at all.
-
-## Canonical usage
-
-```php
-$provider = new CachedExperimentProvider(new DbExperimentProvider($db), $cache);
-
-// Optional: survive a database outage instead of taking the app down with it.
-// Opt in deliberately — a kill switch flipped during the outage will not apply,
-// and every fallback is logged at error level.
-$provider = new LastKnownGoodExperimentProvider($provider, $logger);
-
-// Server-side stickiness: survives a new device and a cookie clear, unlike the
-// cookie store in yii3-ab-testing-web.
-$store = new DbAssignmentStore(db: $db);
-```
-
-## Full API
-
-The complete reference — repository contract, lifecycle states, schedule
-window, console commands, caching and DI wiring — ships with the package:
-`vendor/rasuvaeff/yii3-ab-testing-db/llms.txt`. Upgrading:
-`vendor/rasuvaeff/yii3-ab-testing-db/UPGRADE.md`.
+- SQL that changes `ab_experiments`: no check, no revision, no cache reset. The one
+  exception is deleting a row whose name is not a name of an experiment: nothing else
+  can address it.
+- The commands or the repository without access control in front.
+- An email as the subject id: it stays in `ab_assignments` until `forget()`.

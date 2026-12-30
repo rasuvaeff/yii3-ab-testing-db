@@ -7,43 +7,23 @@ namespace Rasuvaeff\Yii3AbTestingDb;
 use InvalidArgumentException;
 
 /**
- * The table's name, as a type.
- *
- * A plain `string $table` constructor argument cannot be configured:
- * `yiisoft/db-migration` builds migrations through `Injector::make()`, which
- * resolves arguments by name or by type from the container and never reads a
- * container definition keyed by the migration's own class. A scalar has no
- * type to resolve, so the documented `M...::class => ['__construct()' => ...]`
- * recipe silently did nothing. A typed value object does resolve — and when
- * the container has no binding, `Injector` falls back to this parameter's
- * default, so the package still works unconfigured.
+ * Name of the table of experiments. A type of its own, because a migration takes its
+ * arguments from the container by type: the migration and the code that uses the
+ * table cannot disagree.
  *
  * @api
  */
-final readonly class AbExperimentsTableName implements \Stringable
+final readonly class AbExperimentsTableName
 {
-    private const string PATTERN = '/^[A-Za-z_]\w*(\.[A-Za-z_]\w*)?\z/';
+    /** @var non-empty-string */
+    public string $value;
 
-    public function __construct(
-        public string $value = 'ab_experiments',
-    ) {
-        if (preg_match(self::PATTERN, $value) !== 1) {
+    public function __construct(string $value = 'ab_experiments')
+    {
+        if (preg_match('/^[A-Za-z_]\w*(\.[A-Za-z_]\w*)?\z/', $value) !== 1 || $value === '') {
             throw new InvalidArgumentException(sprintf('Invalid table name "%s"', $value));
         }
-    }
 
-    #[\Override]
-    public function __toString(): string
-    {
-        return $this->value;
-    }
-
-    /**
-     * Base for index names: a schema-qualified table cannot appear verbatim in
-     * an index name, so `schema.table` becomes `schema_table`.
-     */
-    public function forIndexName(): string
-    {
-        return str_replace('.', '_', $this->value);
+        $this->value = $value;
     }
 }

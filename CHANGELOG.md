@@ -1,5 +1,22 @@
 # Changelog
 
+## 4.0.0 — 2026-12-30
+
+New code on `rasuvaeff/ab-testing`. See UPGRADE.md.
+
+- **Breaking:** a new schema of two tables without the history of the old one; there is
+  no data migration.
+- **Breaking:** one `DbExperimentRepository` in place of the provider, the writer and
+  the cache decorator; one `DbAssignmentStore`.
+- **Breaking:** new params `tablePrefix`, `table`, `assignmentsTable`, `cacheTtl`,
+  `cacheKey`. An unknown one throws.
+- States `draft`, `running`, `stopped`, and a revision that refuses a change made over
+  somebody else's.
+- Commands `ab-testing:create`, `update`, `enable`, `disable`, `reweight`, `target`,
+  `list`.
+- The definition survives the table unchanged on SQLite, PostgreSQL, MySQL and MariaDB;
+  all tests run on each.
+
 ## 3.2.3 — 2026-11-27
 
 - Fixed: `ab-testing:create` ignored `--run` passed as `1` or `'1'` (an `ArrayInput`, a `CommandTester`, a scheduler wrapping the command) and created a Draft; any truthy value now starts the experiment (#34).

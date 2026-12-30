@@ -1,170 +1,120 @@
 # yii3-ab-testing-db
 
-## Install
+Experiments of `rasuvaeff/ab-testing` in a database table, with console commands and an
+optional table of kept variants. SQLite, PostgreSQL, MySQL, MariaDB. PHP 8.3+.
 
-```bash
+Install:
+
+```
 composer require rasuvaeff/yii3-ab-testing-db
 ```
 
 ## Rules
 
-- Implements `Rasuvaeff\Yii3AbTesting\ExperimentProvider` — returns `array<string, Experiment>`.
-- Reads the entire experiment set in one query via yiisoft/db `Query` builder (`SELECT *`).
-- `variants` column is a JSON object `{"variant":weight}`; weights are non-negative integers; `fallback_variant` must be one of the keys.
-- Empty `salt` falls back to the experiment `name`.
-- Invalid row shape / malformed variants or recursively malformed targeting / invalid experiment (bad name, unknown fallback, zero total weight) throws `InvalidExperimentRowException` (never silently skips; raw TypeError/core errors do not leak).
-- `CachedExperimentProvider` validates the full `array<string, Experiment>` registry; poisoned arrays and cache failures fall back to inner. Its PSR-16 key is SHA-256 namespaced by DB table by default; pass `namespace` for tenant/connection isolation when sources share a table name. The Yii config-plugin enables it by default (`cache.enabled=false` disables it; TTL defaults to 60 seconds).
-- Assignment hashing, fallback, forced/disabled logic — all remain in core.
-- Ships namespaced `yiisoft/db-migration` migrations under `Rasuvaeff\Yii3AbTestingDb\Migration\`; register with `setSourceNamespaces()`.
-- Table names flow params (`table_prefix` + `table` / `assignments_table`) => `AbExperimentsTableName` / `AbAssignmentsTableName` (VOs) => providers, repository, assignment store and migrations. Configuring a migration through the container does NOT work: `Injector::make()` resolves by type, not by class-id.
-- `LastKnownGoodExperimentProvider::hasLastKnownGood()` reports whether a fallback exists; `servedStaleOnLastRead()` reports whether the latest read used it.
-- Binds `ExperimentProvider` in `config/di.php` (one source only — not the `AbTesting` facade).
-- Binds `ExperimentRepository`; mutations use optimistic revision checks and invalidate cache after commit.
-- Runtime DB experiments expose `configurationId` as `db:<revision>`.
+- Migrations: add `Rasuvaeff\Yii3AbTestingDb\Migration` to `params['yiisoft/db-migration']['sourceNamespaces']`, then `./yii migrate:up`.
+- The package binds `ExperimentProvider`: do not bind it yourself, and do not use the `experiments` param of `yii3-ab-testing` with it.
+- `DbAssignmentStore` is not bound to `Rasuvaeff\AbTesting\AssignmentStore`: bind it only to keep variants for signed-in users on every device.
+- Change experiments through the repository or the commands, not with SQL: they check the definition, raise the revision and drop the cache.
+- New weights or a new salt start a new count in the report.
+- The commands check no rights.
+- A row that is not a valid experiment (edited by hand, or stored by a version that allowed more) does not break the others: the application does not get it, `assign()` of the core throws `UnknownExperimentException` for it, and the reason is in `ab-testing:list`, in the PSR-3 log and in `get()`. `disable`/`enable` work on it, `update` replaces it, `reweight`/`target` refuse.
+- `enable()`/`disable()` without a revision are never refused. `reweight()`/`target()` without one take the revision they read and are refused with `RevisionConflictException` when somebody changes the experiment in that moment.
+- A change inside a transaction of the caller turns the cache off for `cacheTtl` seconds (every request reads the table): only the caller knows when it is committed.
+- `create()` throws `ExperimentAlreadyExistsException` only when a row with the name exists; any other database failure comes as it is.
 
-## Database schema
+## Params
 
-Create the table via the shipped migrations (register the namespace in
-`yiisoft/db-migration` `sourcePaths`, run `./yii migrate:up`), or manually:
-
-```sql
-CREATE TABLE ab_experiments (
-    name             VARCHAR(190) PRIMARY KEY,
-    enabled          BOOLEAN      NOT NULL DEFAULT TRUE,
-    salt             VARCHAR(190) NOT NULL DEFAULT '',
-    fallback_variant VARCHAR(190) NOT NULL DEFAULT '',
-    variants         TEXT         NOT NULL DEFAULT '{}',
-    targeting        TEXT         NULL,
-    state            VARCHAR(20)  NOT NULL DEFAULT 'running',
-    revision         INTEGER      NOT NULL DEFAULT 1,
-    created_at       VARCHAR(32)  NOT NULL,
-    updated_at       VARCHAR(32)  NOT NULL
-);
+```php
+'rasuvaeff/yii3-ab-testing-db' => [
+    'tablePrefix' => '',
+    'table' => 'ab_experiments',
+    'assignmentsTable' => 'ab_assignments',
+    'cacheTtl' => 60,     // seconds, 0: no cache
+    'cacheKey' => null,   // set it when two databases share a cache; not empty, none of {}()/\@:
+],
 ```
+
+## Console
+
+```bash
+./yii ab-testing:create checkout '{"control":50,"green":50}' control [--run] [--targeting='<json>'] [--salt=<salt>]
+./yii ab-testing:enable checkout [revision]
+./yii ab-testing:disable checkout [revision]
+./yii ab-testing:reweight checkout '{"control":20,"green":80}' [revision]
+./yii ab-testing:target checkout '{"type":"attribute","attribute":"device","value":"phone"}' [revision]
+./yii ab-testing:target checkout everyone
+./yii ab-testing:update checkout '{"control":50,"green":50}' control <revision> [--run] [--targeting='<json>'] [--salt=<salt>]
+./yii ab-testing:list
+```
+
+`ab-testing:update` writes the whole definition anew, as `create` would: an option that
+is left out takes its default, not the value of the row, and without `--run` the
+experiment is stopped. Without `--salt` every subject is drawn again, without
+`--targeting` everyone takes part: copy both from `ab-testing:list`. It does not decode
+the row, so it repairs one that is not valid. `ab-testing:list` shows every row as it is
+stored, tells why a row is not valid, and exits with 1 when there is one; so does
+`ab-testing:enable` on such a row.
+
+Classes, in `Rasuvaeff\Yii3AbTestingDb\Console`: `CreateExperimentCommand`,
+`UpdateExperimentCommand`, `EnableExperimentCommand`, `DisableExperimentCommand`,
+`ReweightExperimentCommand`, `TargetExperimentCommand`, `ListExperimentsCommand`.
+Migrations: `M261229000000CreateAbExperiments`, `M261229000001CreateAbAssignments`.
+Both tables have a primary key: `name`, and (`experiment`, `subject_id`).
 
 ## API
 
-### DbExperimentProvider
-
 ```php
-use Rasuvaeff\Yii3AbTestingDb\DbExperimentProvider;
-
-$provider = new DbExperimentProvider(
-    db: $connection,             // Yiisoft\Db\Connection\ConnectionInterface
-    table: 'ab_experiments',     // optional, default 'ab_experiments'
-);
-
-$experiments = $provider->getExperiments(); // array<string, Experiment>
-```
-
-### CachedExperimentProvider
-
-```php
-use Rasuvaeff\Yii3AbTestingDb\CachedExperimentProvider;
-
-$cached = new CachedExperimentProvider(
-    inner: $dbProvider,          // ExperimentProvider
-    cache: $psr16,               // Psr\SimpleCache\CacheInterface
-    ttl: 60,                     // int<0, max> seconds
-    namespace: null,             // ?non-empty-string; table-derived for DB provider
-);
-
-$experiments = $cached->getExperiments(); // from cache or inner
-$cached->clear();                // invalidate cache
-```
-
-### InvalidExperimentRowException
-
-```php
-use Rasuvaeff\Yii3AbTestingDb\Exception\InvalidExperimentRowException;
-```
-
-Thrown when a DB row is missing required columns, has wrong types, contains
-malformed `variants` JSON or a malformed recursive `targeting` tree, or yields an
-invalid experiment (bad name, unknown fallback variant, zero total weight,
-negative weight). Core validation errors are wrapped into this exception.
-
-### ExperimentRepository
-
-```php
-use Rasuvaeff\Yii3AbTesting\Experiment;
-use Rasuvaeff\Yii3AbTestingDb\ExperimentState;
-
-$record = $repository->create(
-    new Experiment('checkout', false, 'checkout-v1', 'control', ['control' => 50, 'green' => 50]),
-    ExperimentState::Draft,
-);
-$record = $repository->enable('checkout', $record->revision);
-$record = $repository->reweight('checkout', ['control' => 10, 'green' => 90], $record->revision);
-$repository->archive('checkout', $record->revision);
-```
-
-Methods: `list`, `get`, `create`, `upsert`, `enable`, `disable`, `reweight`,
-`archive`. Every read and write returns an `ExperimentRecord` (`experiment`,
-`state`, `revision`, `createdAt`, `updatedAt`, `schedule`); pass
-`$record->revision` back as the expected revision. Stale writes throw
-`RevisionConflictException`; missing records throw `ExperimentNotFoundException`;
-`create()` of an existing name throws `ExperimentAlreadyExistsException`.
-
-`DbExperimentRepository` is the implementation the config-plugin binds. Its
-optional `cacheInvalidator` (`ExperimentCacheInvalidator`, implemented by
-`CachedExperimentProvider`) is called only after a write commits.
-
-`ExperimentSchedule` (`startsAt`, `endsAt`, `isActiveAt()`, `open()`) is the
-planned run window — planning data only, never an assignment input: the served
-variant must not depend on wall-clock time.
-
-### Console commands
-
-| Command | Class |
-|---|---|
-| `ab-testing:validate` | `ValidateExperimentsCommand` |
-| `ab-testing:list` | `ListExperimentsCommand` |
-| `ab-testing:create` | `CreateExperimentCommand` |
-| `ab-testing:enable` | `EnableExperimentCommand` |
-| `ab-testing:disable` | `DisableExperimentCommand` |
-| `ab-testing:reweight` | `ReweightExperimentCommand` |
-
-Mutating commands require the expected revision argument.
-
-### DbAssignmentStore
-
-```php
+use Rasuvaeff\AbTesting\Experiment;
+use Rasuvaeff\Yii3AbTestingDb\AbAssignmentsTableName;
+use Rasuvaeff\Yii3AbTestingDb\AbExperimentsTableName;
 use Rasuvaeff\Yii3AbTestingDb\DbAssignmentStore;
-use Rasuvaeff\Yii3AbTestingWeb\StickyAssignmentResolver;
+use Rasuvaeff\Yii3AbTestingDb\DbExperimentRepository;
+use Rasuvaeff\Yii3AbTestingDb\Exception\ExperimentAlreadyExistsException;
+use Rasuvaeff\Yii3AbTestingDb\Exception\ExperimentNotFoundException;
+use Rasuvaeff\Yii3AbTestingDb\Exception\RevisionConflictException;
+use Rasuvaeff\Yii3AbTestingDb\ExperimentRecord;
+use Rasuvaeff\Yii3AbTestingDb\ExperimentState;
+use Rasuvaeff\Yii3AbTestingDb\InvalidExperimentRecord;
 
-$store = new DbAssignmentStore(db: $connection);           // table 'ab_assignments'
-$resolver = new StickyAssignmentResolver(resolver: $ab, store: $store);
+$experiments = new DbExperimentRepository($db, new AbExperimentsTableName('ab_experiments'), cache: $psr16, cacheTtl: 60, logger: $psr3);
 
-$store->forget($subjectId);          // erase a subject across experiments; returns rows deleted
-$store->deleteExperiment('checkout'); // drop every pin of one experiment
+$record = $experiments->create(new Experiment(name: 'checkout', variants: ['control' => 50, 'green' => 50], fallbackVariant: 'control', enabled: false));
+$record->experiment;  // Rasuvaeff\AbTesting\Experiment
+$record->state;       // ExperimentState::Draft | Running | Stopped
+$record->revision;    // int
+
+$experiments->enable('checkout', expectedRevision: $record->revision); // RevisionConflictException
+$experiments->disable('checkout');         // ExperimentRecord|InvalidExperimentRecord: one statement, works on a row that is not valid
+$experiments->reweight('checkout', ['control' => 20, 'green' => 80]); // InvalidExperimentException when the row is not valid
+$experiments->target('checkout', $rule);   // null: everyone
+$experiments->update($experiment, expectedRevision: 5); // the whole definition, whatever the row holds
+$experiments->get('checkout');             // ExperimentNotFoundException, InvalidExperimentException
+$experiments->getExperiments();            // list<Experiment> for the application, without the rows that are not valid
+
+foreach ($experiments->list() as $row) {   // list<ExperimentRecord|InvalidExperimentRecord>
+    if ($row instanceof InvalidExperimentRecord) {
+        $row->name; $row->reason; $row->state; $row->revision; $row->definition; // state and definition as they are stored
+    }
+}
+
+$store = new DbAssignmentStore($db, new AbAssignmentsTableName('ab_assignments')); // TransferableAssignmentStore of the core
+$store->transfer($guestId, $userId);       // on sign-in: rows of the guest become rows of the user, what the user has stays
+$store->forget($userId);                   // int, rows of one person
+$store->deleteExperiment('checkout');      // int, after the test is over
 ```
 
-Server-side sticky assignments keyed by `(experiment, subject_id)` — survive
-cleared cookies and device switches. Implements core's
-`ConfigurationAwareAssignmentStore`: a pin is reused only for the same
-`configurationId`, so a reweight drops stale pins.
+`transfer()` deletes the rows of the guest it has copied. A row written for the guest
+while it runs stays with the guest until `forget()`: the middleware does not transfer twice.
 
-### Migrations
-
-Namespace `Rasuvaeff\Yii3AbTestingDb\Migration`, registered through
-`setSourceNamespaces()` (needs `yiisoft/db-migration` ^2.1):
-`M260610000000CreateAbExperimentsTable`, `M260619000001AddTargetingToAbExperiments`,
-`M260731000000AddOperationalFieldsToAbExperiments`,
-`M260801000000CreateAbAssignmentsTable`, `M260801000001AddScheduleToAbExperiments`.
-Table names come from `AbExperimentsTableName` / `AbAssignmentsTableName`.
-
-### Usage with AbTesting
+To keep variants for signed-in users, in the configuration of the application:
 
 ```php
-use Rasuvaeff\Yii3AbTesting\AbTesting;
-use Rasuvaeff\Yii3AbTesting\WeightedHashAssignmentStrategy;
-use Rasuvaeff\Yii3AbTestingDb\DbExperimentProvider;
+use Rasuvaeff\AbTesting\AssignmentStore;
+use Rasuvaeff\AbTesting\Web\UserIdProvider;
+use Rasuvaeff\Yii3AbTestingDb\DbAssignmentStore;
 
-$ab = new AbTesting(
-    provider: new DbExperimentProvider(db: $connection),
-    strategy: new WeightedHashAssignmentStrategy(),
-);
-
-$ab->assign(experiment: 'checkout-button', subjectId: $userId);
+return [
+    AssignmentStore::class => DbAssignmentStore::class,
+    UserIdProvider::class => CurrentUserId::class, // yours
+];
 ```

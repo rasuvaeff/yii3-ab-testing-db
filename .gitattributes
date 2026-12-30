@@ -6,10 +6,13 @@
 /AGENTS.md export-ignore
 /CLAUDE.md export-ignore
 /examples export-ignore
+/composer-require-checker.json export-ignore
 /infection.json5 export-ignore
 /psalm.xml export-ignore
 /rector.php export-ignore
 /testo.php export-ignore
 /tests export-ignore
 /benchmarks export-ignore
+/build export-ignore
 /Makefile export-ignore
+/fixtures export-ignore

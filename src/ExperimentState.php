@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace Rasuvaeff\Yii3AbTestingDb;
 
 /**
- * Operational lifecycle state. Runtime assignment remains controlled by the
- * projected `Experiment::enabled` flag.
+ * Only a running experiment is enabled. The other two differ for the person who
+ * looks at the list: has anyone taken part or not.
  *
  * @api
  */
@@ -14,7 +14,5 @@ enum ExperimentState: string
 {
     case Draft = 'draft';
     case Running = 'running';
-    case Paused = 'paused';
-    case Completed = 'completed';
-    case Archived = 'archived';
+    case Stopped = 'stopped';
 }
