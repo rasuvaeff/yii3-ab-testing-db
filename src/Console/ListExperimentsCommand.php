@@ -12,7 +12,6 @@ use Rasuvaeff\Yii3AbTestingDb\InvalidExperimentRecord;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Helper\Table;
-use Symfony\Component\Console\Helper\TableCell;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Output\OutputInterface;
 
@@ -39,14 +38,20 @@ final class ListExperimentsCommand extends Command
             ->setHeaders(['Name', 'State', 'Revision', 'Variants', 'Fallback', 'Salt', 'Targeting'])
             ->setRows(array_map(self::row(...), $records))
             ->render();
+        $code = self::SUCCESS;
 
-        return array_filter($records, static fn(object $record): bool => $record instanceof InvalidExperimentRecord) === []
-            ? self::SUCCESS
-            : self::FAILURE;
+        foreach ($records as $record) {
+            if ($record instanceof InvalidExperimentRecord) {
+                $output->writeln(sprintf('Row "%s" is not a valid experiment: %s', $record->name, $record->reason));
+                $code = self::FAILURE;
+            }
+        }
+
+        return $code;
     }
 
     /**
-     * @return list<int|string|TableCell>
+     * @return list<int|string>
      */
     private static function row(ExperimentRecord|InvalidExperimentRecord $record): array
     {
@@ -55,7 +60,11 @@ final class ListExperimentsCommand extends Command
                 $record->name,
                 sprintf('not valid (%s)', $record->state),
                 $record->revision,
-                new TableCell($record->reason, ['colspan' => 4]),
+                // as they are stored: ab-testing:update takes them all, and what is left out is lost
+                $record->definition['variants'] ?? '',
+                $record->definition['fallback_variant'] ?? '',
+                $record->definition['salt'] ?? '',
+                $record->definition['targeting'] ?? 'everyone',
             ];
         }
 

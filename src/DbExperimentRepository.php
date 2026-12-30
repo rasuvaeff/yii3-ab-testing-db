@@ -8,6 +8,7 @@ use Closure;
 use DateTimeImmutable;
 use DateTimeZone;
 use Exception;
+use InvalidArgumentException;
 use Psr\Clock\ClockInterface;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
@@ -22,6 +23,7 @@ use Rasuvaeff\Yii3AbTestingDb\Exception\ExperimentAlreadyExistsException;
 use Rasuvaeff\Yii3AbTestingDb\Exception\ExperimentNotFoundException;
 use Rasuvaeff\Yii3AbTestingDb\Exception\RevisionConflictException;
 use Rasuvaeff\Yii3AbTestingDb\Internal\ExperimentRow;
+use Rasuvaeff\Yii3AbTestingDb\Internal\Settings;
 use Yiisoft\Db\Connection\ConnectionInterface;
 use Yiisoft\Db\Exception\IntegrityException;
 use Yiisoft\Db\Expression\Expression;
@@ -53,6 +55,8 @@ final readonly class DbExperimentRepository implements ExperimentProvider
 
     private string $cacheKey;
 
+    private const int MYSQL_DUPLICATE = 1062;
+
     private string $changingKey;
 
     private ClockInterface $clock;
@@ -76,6 +80,10 @@ final readonly class DbExperimentRepository implements ExperimentProvider
         ?ClockInterface $clock = null,
         ?LoggerInterface $logger = null,
     ) {
+        if ($cacheKey !== null && !Settings::isCacheKey($cacheKey)) {
+            throw new InvalidArgumentException(sprintf('Cache key must not be empty or hold any of {}()/\\@:, got "%s"', $cacheKey));
+        }
+
         $this->table = ($table ?? new AbExperimentsTableName())->value;
         $this->row = new ExperimentRow($rules ?? new RuleParser());
         // rows are cached and not objects, so an update of the library finds nothing it cannot read
@@ -138,6 +146,7 @@ final readonly class DbExperimentRepository implements ExperimentProvider
      * An enabled experiment starts at once, a disabled one is a draft.
      *
      * @throws ExperimentAlreadyExistsException
+     * @throws InvalidExperimentException when the targeting would not be read back
      */
     public function create(Experiment $experiment): ExperimentRecord
     {
@@ -157,7 +166,8 @@ final readonly class DbExperimentRepository implements ExperimentProvider
             ])->execute());
         } catch (IntegrityException $failure) {
             // a lock wait timeout or a text the table cannot hold comes as this exception too
-            throw $this->exists($experiment->name)
+            // inside a transaction of the caller the row of somebody else may be out of sight: then the server names the duplicate
+            throw ($failure->errorInfo[1] ?? null) === self::MYSQL_DUPLICATE || $this->exists($experiment->name)
                 ? new ExperimentAlreadyExistsException(
                     message: sprintf('Experiment "%s" already exists', $experiment->name),
                     previous: $failure,
@@ -172,9 +182,11 @@ final readonly class DbExperimentRepository implements ExperimentProvider
 
     /**
      * Replaces the definition, the switch included, whatever the row holds now: this is
-     * how a row that is not valid is repaired.
+     * how a row that is not valid is repaired. What the definition leaves out takes its
+     * default and not the value of the row: without the salt every subject is drawn again.
      *
      * @throws ExperimentNotFoundException
+     * @throws InvalidExperimentException when the targeting would not be read back
      * @throws RevisionConflictException when the experiment is not at this revision any more
      */
     public function update(Experiment $experiment, int $expectedRevision): ExperimentRecord
@@ -396,6 +408,11 @@ final readonly class DbExperimentRepository implements ExperimentProvider
         }
 
         $rows = $this->rows();
+
+        if ($this->db->getTransaction() instanceof TransactionInterface) {
+            // what this transaction sees may be older than the last change
+            return $rows;
+        }
 
         try {
             $this->cache->set($this->cacheKey, $rows, $this->cacheTtl);

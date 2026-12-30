@@ -76,10 +76,8 @@ final class SettingsTest
     public static function invalidProvider(): iterable
     {
         $root = 'rasuvaeff/yii3-ab-testing-db';
-        $keys = "Params \"{$root}\" must be an array with the keys tablePrefix, table, assignmentsTable, cacheTtl, cacheKey only";
-
-        yield 'not an array' => ['on', $keys];
-        yield 'misspelt key' => [['cache' => ['ttl' => 5]], $keys];
+        yield 'not an array' => ['on', "Params \"{$root}\" must be an array"];
+        yield 'misspelt key' => [['cacheTtl' => 5, 'cache_ttl' => 5], "Unknown param \"{$root}.cache_ttl\", expected one of: tablePrefix, table, assignmentsTable, cacheTtl, cacheKey"];
         yield 'tablePrefix' => [['tablePrefix' => null, 'table' => false], "Param \"{$root}.table\" must be a string, got bool"];
         yield 'assignmentsTable' => [['assignmentsTable' => 5], "Param \"{$root}.assignmentsTable\" must be a string, got 5"];
         yield 'cacheTtl' => [['cacheTtl' => '60'], "Param \"{$root}.cacheTtl\" must be a number of seconds, 0 or more, got string"];

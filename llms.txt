@@ -49,9 +49,11 @@ composer require rasuvaeff/yii3-ab-testing-db
 
 `ab-testing:update` writes the whole definition anew, as `create` would: an option that
 is left out takes its default, not the value of the row, and without `--run` the
-experiment is stopped. It does not read the row, so it repairs one that is not valid.
-`ab-testing:list` shows every row with state, revision and salt, a row that is not valid
-with the reason, and exits with 1 when there is one.
+experiment is stopped. Without `--salt` every subject is drawn again, without
+`--targeting` everyone takes part: copy both from `ab-testing:list`. It does not decode
+the row, so it repairs one that is not valid. `ab-testing:list` shows every row as it is
+stored, tells why a row is not valid, and exits with 1 when there is one; so does
+`ab-testing:enable` on such a row.
 
 Classes, in `Rasuvaeff\Yii3AbTestingDb\Console`: `CreateExperimentCommand`,
 `UpdateExperimentCommand`, `EnableExperimentCommand`, `DisableExperimentCommand`,
@@ -91,7 +93,7 @@ $experiments->getExperiments();            // list<Experiment> for the applicati
 
 foreach ($experiments->list() as $row) {   // list<ExperimentRecord|InvalidExperimentRecord>
     if ($row instanceof InvalidExperimentRecord) {
-        $row->name; $row->reason; $row->state; $row->revision; // state as it is stored
+        $row->name; $row->reason; $row->state; $row->revision; $row->definition; // state and definition as they are stored
     }
 }
 
@@ -102,7 +104,7 @@ $store->deleteExperiment('checkout');      // int, after the test is over
 ```
 
 `transfer()` deletes the rows of the guest it has copied. A row written for the guest
-while it runs stays with the guest until the next transfer or `forget()`.
+while it runs stays with the guest until `forget()`: the middleware does not transfer twice.
 
 To keep variants for signed-in users, in the configuration of the application:
 

@@ -14,6 +14,7 @@ use Rasuvaeff\AbTesting\Targeting\TargetingRule;
 use Rasuvaeff\Yii3AbTestingDb\ExperimentRecord;
 use Rasuvaeff\Yii3AbTestingDb\ExperimentState;
 use Rasuvaeff\Yii3AbTestingDb\InvalidExperimentRecord;
+use Throwable;
 
 /**
  * An experiment as a row of the table and back.
@@ -32,9 +33,13 @@ final readonly class ExperimentRow
      * The definition; the state is the business of the repository.
      *
      * @return array{variants: string, fallback_variant: string, salt: string, targeting: ?string}
+     *
+     * @throws InvalidExperimentException when the targeting would not be read back
      */
     public function encode(Experiment $experiment): array
     {
+        $this->assertReadable($experiment);
+
         return [
             'variants' => self::json($experiment->variants),
             'fallback_variant' => $experiment->fallbackVariant,
@@ -67,14 +72,51 @@ final readonly class ExperimentRow
                 createdAt: self::date($row, 'created_at') ?? throw self::unreadable('created_at'),
                 updatedAt: self::date($row, 'updated_at') ?? throw self::unreadable('updated_at'),
             );
-        } catch (InvalidArgumentException $failure) {
+        } catch (Throwable $failure) {
+            // a rule of the application may fail in any way, and one row must not take the others down
             return new InvalidExperimentRecord(
                 name: isset($row['name']) && \is_string($row['name']) ? $row['name'] : '',
                 reason: $failure->getMessage(),
                 state: isset($row['state']) && \is_string($row['state']) ? $row['state'] : '',
                 revision: self::revision($row) ?? 0,
+                definition: [
+                    'variants' => self::stored($row, 'variants'),
+                    'fallback_variant' => self::stored($row, 'fallback_variant'),
+                    'salt' => self::stored($row, 'salt'),
+                    'targeting' => self::stored($row, 'targeting'),
+                ],
             );
         }
+    }
+
+    /**
+     * A rule whose decoder this repository does not have, or one that is nested too deep,
+     * would be written and then be no experiment any more.
+     */
+    private function assertReadable(Experiment $experiment): void
+    {
+        if (!$experiment->targeting instanceof TargetingRule) {
+            return;
+        }
+
+        try {
+            /** @var array<array-key, mixed> $record */
+            $record = json_decode(self::json($experiment->targeting->toArray()), associative: true);
+            $this->rules->parse($record);
+        } catch (Throwable $failure) {
+            throw new InvalidExperimentException(
+                message: sprintf('Targeting of experiment "%s" cannot be read back: %s', $experiment->name, $failure->getMessage()),
+                previous: $failure,
+            );
+        }
+    }
+
+    /**
+     * @param array<array-key, mixed> $row
+     */
+    private static function stored(array $row, string $column): ?string
+    {
+        return isset($row[$column]) && \is_string($row[$column]) ? $row[$column] : null;
     }
 
     /**

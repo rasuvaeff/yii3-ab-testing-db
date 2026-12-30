@@ -51,7 +51,7 @@ has.
 |---|---|
 | `Duplicate key` of `yiisoft/config` | `ExperimentProvider` is bound by another package too |
 | A change is not seen for a minute | The row was edited with SQL, or the servers do not share the cache |
-| `UnknownExperimentException` for an experiment that is in the table, an error "is not a valid experiment and is left out" in the log | The row is not valid: edited by hand, or stored by an older version. `./yii ab-testing:list` tells why; `./yii ab-testing:update <name> <weights> <fallback> <revision>` or `DbExperimentRepository::update()` writes it anew. The other experiments are not affected |
+| `UnknownExperimentException` for an experiment that is in the table, an error "is not a valid experiment and is left out" in the log | The row is not valid: edited by hand, or stored by an older version. `./yii ab-testing:list` tells why; `./yii ab-testing:update <name> <weights> <fallback> <revision>` or `DbExperimentRepository::update()` writes it anew: copy `--salt` and `--targeting` from the list, or every subject is drawn again and everyone takes part. The other experiments are not affected |
 | `InvalidExperimentException` from `reweight`, `target` or `get()` | The same row: these read the definition. `disable` and `enable` do not, and work |
 | `RevisionConflictException` from `reweight` or `target` without a revision | Somebody changed the experiment in the same moment; nothing was overwritten, run it again |
 | The table is read on every request for a minute | A change was made inside a transaction: the cache is off for `cacheTtl` seconds |

@@ -112,7 +112,8 @@ $record = $experiments->enable('checkout', expectedRevision: $record->revision);
 A change of an experiment that does not exist throws `ExperimentNotFoundException`, an
 old revision `RevisionConflictException`. `ExperimentRecord` holds `experiment`,
 `state` (`draft`, `running`, `stopped`) and `revision`; `InvalidExperimentRecord` holds
-`name`, `reason`, `state` as it is stored and `revision`.
+`name`, `reason`, `state` as it is stored, `revision` and `definition`, the texts of the
+four columns to repair it from.
 
 ### A row that is not a valid experiment
 
@@ -129,8 +130,18 @@ experiments at once and has no place for a reason. The reason is told elsewhere:
   `InvalidExperimentRecord` in the place of the row.
 
 `disable` and `enable` work on such a row. `reweight` and `target` need the definition
-and refuse. `./yii ab-testing:update <name> <weights> <fallback> <revision>`, or
-`update()` in the code, writes a whole definition over the row without reading it. Only
+and refuse; `enable` exits with an error, because the experiment still reaches nobody.
+
+To repair it, take what `ab-testing:list` shows and write the whole definition anew:
+
+```bash
+./yii ab-testing:update checkout '{"control":50,"green":50}' control 7 \
+    --salt=spring-2026 --targeting='{"type":"attribute","attribute":"country","value":"DE"}' --run
+```
+
+`update()` in the code does the same, and neither decodes what is in the row. **What you
+leave out is lost:** without `--salt` every subject is drawn again, without `--targeting`
+everyone takes part, without `--run` the test is stopped. Only
 a row whose name is not a name of an experiment has to be deleted with SQL.
 
 ### The same variant on every device
@@ -158,7 +169,12 @@ keeps the variants seen as a guest: the middleware calls
 `DbAssignmentStore::transfer($guest, $user)`. The rows of the guest become rows of the
 user and are deleted; in an experiment where the user has a variant already, that one
 stays. A row written for the guest while the transfer runs, by another tab, stays with
-the guest: the next transfer takes it, and `forget($guest)` deletes it.
+the guest: the middleware has forgotten the guest by then, and the user is drawn in that
+experiment. `forget($guest)` deletes the row.
+
+On MariaDB 11.6.2 and newer do not ask for a variant for the first time inside a
+transaction of yours: when two requests of one subject do it at once, one of them fails
+with error 1020, as any write there would.
 
 ### Params
 
@@ -171,11 +187,14 @@ the guest: the next transfer takes it, and `forget($guest)` deletes it.
 | `cacheKey` | `null` | Set it when two databases share a cache. Not empty, and none of `{}()/\@:` |
 
 The migrations take the names from here too. A param that is misspelt or of a wrong
-type is an error that names it.
+type is an error that names it; `null` means "not set". MySQL and MariaDB keep `variants`
+and `targeting` in a `TEXT` of 64 KiB: list some thousands of values in a rule, and the
+server refuses the row.
 
 A change through the repository or a command drops the cached rows at once, on every
 server that shares the cache; a row edited by hand is seen after `cacheTtl`. A cache
-that does not answer is not an error: the table is read.
+that does not answer is not an error: the table is read. A request that has a transaction
+open reads the cache and does not fill it: what it sees may be older than the change.
 
 A change made inside a transaction of yours (`$db->transaction()`,
 `beginTransaction()`) is different: nobody but you knows when it is committed, and a

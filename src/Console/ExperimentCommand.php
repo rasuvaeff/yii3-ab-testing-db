@@ -9,6 +9,7 @@ use Rasuvaeff\AbTesting\Experiment;
 use Rasuvaeff\AbTesting\Targeting\RuleParser;
 use Rasuvaeff\Yii3AbTestingDb\DbExperimentRepository;
 use Rasuvaeff\Yii3AbTestingDb\ExperimentRecord;
+use Rasuvaeff\Yii3AbTestingDb\ExperimentState;
 use Rasuvaeff\Yii3AbTestingDb\InvalidExperimentRecord;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputArgument;
@@ -47,7 +48,8 @@ abstract class ExperimentCommand extends Command
                 $record->reason,
             ));
 
-            return self::SUCCESS;
+            // stopped is what was asked for; started, it still reaches nobody
+            return $record->state === ExperimentState::Running->value ? self::FAILURE : self::SUCCESS;
         }
 
         $output->writeln(sprintf(
@@ -71,8 +73,8 @@ abstract class ExperimentCommand extends Command
             ->addArgument('name', InputArgument::REQUIRED, 'Name of the experiment')
             ->addArgument('variants', InputArgument::REQUIRED, 'Weights as JSON: {"control":50,"green":50}')
             ->addArgument('fallback', InputArgument::REQUIRED, 'Variant for those who do not take part')
-            ->addOption('targeting', null, InputOption::VALUE_REQUIRED, 'Rule as JSON: {"type":"attribute","attribute":"country","value":"DE"}')
-            ->addOption('salt', null, InputOption::VALUE_REQUIRED, 'Salt of the draw, the name by default')
+            ->addOption('targeting', null, InputOption::VALUE_REQUIRED, 'Rule as JSON: {"type":"attribute","attribute":"country","value":"DE"}; everyone takes part by default')
+            ->addOption('salt', null, InputOption::VALUE_REQUIRED, 'Salt of the draw, the name by default; another salt draws every subject again')
             ->addOption('run', null, InputOption::VALUE_NONE, $run);
     }
 

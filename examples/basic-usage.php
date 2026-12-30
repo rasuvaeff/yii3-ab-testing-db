@@ -54,7 +54,8 @@ $show('running');
 $experiments->reweight('checkout', ['control' => 99, 'green' => 1]);
 $show('new weights, same participant');
 
-$record = $experiments->disable('checkout');
+$experiments->disable('checkout');
+$record = $experiments->get('checkout');
 $show('stopped');
 
 printf("%s is %s, revision %d\n", $record->experiment->name, $record->state->value, $record->revision);

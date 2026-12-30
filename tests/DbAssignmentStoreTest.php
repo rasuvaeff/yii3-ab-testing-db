@@ -17,6 +17,7 @@ use Rasuvaeff\Yii3AbTestingDb\Tests\Support\Database;
 use RuntimeException;
 use Testo\Assert;
 use Testo\Codecov\Covers;
+use Testo\Data\DataProvider;
 use Testo\Lifecycle\BeforeTest;
 use Testo\Test;
 use Yiisoft\Db\Connection\ConnectionInterface;
@@ -127,6 +128,47 @@ final class DbAssignmentStoreTest
         Assert::equals($this->store->get('search', 'user-1'), self::assignment('new'));
         Assert::equals($this->store->get('delivery', 'user-1'), self::assignment('fast'));
         Assert::same($this->store->forget('guest'), 0);
+    }
+
+    /**
+     * MariaDB refuses a write inside a transaction to a row that another request of the
+     * same visitor has changed since the snapshot: the page after the sign-in would fail.
+     */
+    public function aTransferOpensNoTransaction(): void
+    {
+        $this->store->put('checkout', 'guest', self::assignment('green'));
+        $open = [];
+        BeforeStatement::of($this->db, 'INSERT', function () use (&$open): void {
+            $open[] = $this->db->getTransaction();
+        });
+
+        $this->store->transfer('guest', 'user-1');
+
+        Assert::same($open, [null]);
+    }
+
+    #[DataProvider('zeroByteProvider')]
+    public function aZeroByteIsRefusedByTheStoreItself(\Closure $use): void
+    {
+        $this->store->put('checkout', 't1', self::assignment('green'));
+
+        try {
+            $use($this->store);
+            Assert::fail('PostgreSQL would take the row of somebody else');
+        } catch (InvalidArgumentException $failure) {
+            Assert::same($failure->getMessage(), 'Subject id must not contain U+0000');
+        }
+
+        Assert::equals($this->store->get('checkout', 't1'), self::assignment('green'));
+    }
+
+    public static function zeroByteProvider(): iterable
+    {
+        yield 'get' => [static fn(DbAssignmentStore $store): mixed => $store->get('checkout', "t1\x00a")];
+        yield 'put' => [static fn(DbAssignmentStore $store): mixed => $store->put('checkout', "t1\x00a", self::assignment('control'))];
+        yield 'forget' => [static fn(DbAssignmentStore $store): mixed => $store->forget("t1\x00a")];
+        yield 'transfer from' => [static fn(DbAssignmentStore $store): mixed => $store->transfer("t1\x00a", 'user-1')];
+        yield 'transfer to' => [static fn(DbAssignmentStore $store): mixed => $store->transfer('t1', "user-1\x00a")];
     }
 
     /**

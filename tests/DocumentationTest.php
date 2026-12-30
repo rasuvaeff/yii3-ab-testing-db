@@ -102,6 +102,9 @@ final class DocumentationTest
 
     private static function read(string $document): string
     {
-        return (string) file_get_contents(__DIR__ . '/../' . $document);
+        $text = (string) file_get_contents(__DIR__ . '/../' . $document);
+        Assert::notSame($text, '');
+
+        return $text;
     }
 }

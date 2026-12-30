@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Rasuvaeff\Yii3AbTestingDb;
 
 use DateTimeZone;
+use InvalidArgumentException;
 use Psr\Clock\ClockInterface;
 use Rasuvaeff\AbTesting\StoredAssignment;
 use Rasuvaeff\AbTesting\SystemClock;
@@ -46,7 +47,7 @@ final readonly class DbAssignmentStore implements TransferableAssignmentStore
         $row = (new Query($this->db))
             ->select(['variant', 'salt_fingerprint', 'allocation_id'])
             ->from($this->table)
-            ->where(['experiment' => $experiment, 'subject_id' => $subjectId])
+            ->where(['experiment' => $experiment, 'subject_id' => self::subject($subjectId)])
             ->one();
 
         return $row === null ? null : new StoredAssignment(
@@ -67,7 +68,7 @@ final readonly class DbAssignmentStore implements TransferableAssignmentStore
         ];
         $this->db->createCommand()->upsert(
             $this->table,
-            ['experiment' => $experiment, 'subject_id' => $subjectId, ...$values],
+            ['experiment' => $experiment, 'subject_id' => self::subject($subjectId), ...$values],
             $values,
         )->execute();
     }
@@ -78,8 +79,12 @@ final readonly class DbAssignmentStore implements TransferableAssignmentStore
      * row of `$from` is deleted all the same.
      *
      * Only the rows that were read are deleted. One that is written for `$from` while the
-     * transfer runs, by another tab of the visitor, stays where it is: the next transfer
-     * takes it, {@see forget()} deletes it.
+     * transfer runs, by another tab of the visitor, stays where it is until another
+     * transfer takes it or {@see forget()} deletes it.
+     *
+     * No transaction of its own: every statement may be repeated, so a transfer that was
+     * cut off is finished by the next one. Inside a transaction MariaDB refuses a row that
+     * a second request of the same visitor has changed since the snapshot (error 1020).
      */
     #[\Override]
     public function transfer(string $from, string $to): void
@@ -88,18 +93,17 @@ final readonly class DbAssignmentStore implements TransferableAssignmentStore
             return;
         }
 
-        $this->db->transaction(function () use ($from, $to): void {
-            /** @var list<array<string, string>> $rows */
-            $rows = (new Query($this->db))->from($this->table)->where(['subject_id' => $from])->all();
+        /** @var list<array<string, string>> $rows */
+        $rows = (new Query($this->db))->from($this->table)->where(['subject_id' => self::subject($from)])->all();
+        $to = self::subject($to);
 
-            foreach ($rows as $row) {
-                $this->db->createCommand()
-                    ->upsert($this->table, ['subject_id' => $to] + $row, updateColumns: false)
-                    ->execute();
-                // the whole row is the condition: what has changed since it was read is not it
-                $this->db->createCommand()->delete($this->table, $row)->execute();
-            }
-        });
+        foreach ($rows as $row) {
+            $this->db->createCommand()
+                ->upsert($this->table, ['subject_id' => $to] + $row, updateColumns: false)
+                ->execute();
+            // the whole row is the condition: what has changed since it was read is not it
+            $this->db->createCommand()->delete($this->table, $row)->execute();
+        }
     }
 
     /**
@@ -111,7 +115,15 @@ final readonly class DbAssignmentStore implements TransferableAssignmentStore
      */
     public function forget(string $subjectId): int
     {
-        return $this->db->createCommand()->delete($this->table, ['subject_id' => $subjectId])->execute();
+        return $this->db->createCommand()->delete($this->table, ['subject_id' => self::subject($subjectId)])->execute();
+    }
+
+    /**
+     * PostgreSQL cuts a text at U+0000: the row found would be the one of somebody else.
+     */
+    private static function subject(string $id): string
+    {
+        return str_contains($id, "\0") ? throw new InvalidArgumentException('Subject id must not contain U+0000') : $id;
     }
 
     /**

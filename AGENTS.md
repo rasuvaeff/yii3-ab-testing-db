@@ -80,6 +80,10 @@ make release-check
 - `ab_assignments` has a primary key, declared with the table: SQLite cannot add one
   later, PostgreSQL needs one for logical replication, MySQL may require one.
 - `transfer()` deletes only the rows it has read, each by its whole content.
+  It opens no transaction: MariaDB 11.6.2+ refuses a row changed since the snapshot.
+- A reader inside a transaction does not fill the cache: its snapshot may be old.
+- What is written is read back first: a rule without its decoder would take its
+  experiment away.
 - `DbAssignmentStore` is not bound to `AssignmentStore`: a row per visitor is the
   application's decision.
 - Migrations read the table names from the same params as the services. They are

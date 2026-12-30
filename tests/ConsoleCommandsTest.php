@@ -177,14 +177,29 @@ final class ConsoleCommandsTest
         $output = new BufferedOutput();
 
         Assert::same($this->console->run(new StringInput('ab-testing:list'), $output), 1);
-        // the last border is drawn differently by the versions of symfony/console
-        $lines = explode("\n", $output->fetch());
+        Assert::same($output->fetch(), <<<'TEXT'
+            +----------+---------------------+----------+---------------+----------+----------+-----------+
+            | Name     | State               | Revision | Variants      | Fallback | Salt     | Targeting |
+            +----------+---------------------+----------+---------------+----------+----------+-----------+
+            | banner   | draft               | 1        | {"control":1} | control  | b        | everyone  |
+            | checkout | not valid (running) | 1        | control       | control  | checkout | everyone  |
+            +----------+---------------------+----------+---------------+----------+----------+-----------+
+            Row "checkout" is not a valid experiment: column "variants" cannot be read
 
-        Assert::same(\array_slice($lines, 1, 1), ['| Name     | State               | Revision | Variants      | Fallback | Salt     | Targeting |']);
-        Assert::same(\array_slice($lines, 3, 2), [
-            '| banner   | draft               | 1        | {"control":1} | control  | b        | everyone  |',
-            '| checkout | not valid (running) | 1        | column "variants" cannot be read                |',
-        ]);
+            TEXT);
+    }
+
+    /**
+     * Whoever repairs the row has to see the targeting, or it is lost with the update.
+     */
+    public function theListShowsTheTargetingOfARowThatIsNotValid(): void
+    {
+        $this->run('ab-testing:create checkout \'{"control":1}\' control --targeting=\'{"type":"in","attribute":"country","values":["DE"]}\'');
+        $this->db->createCommand()->update('ab_experiments', ['variants' => 'control'])->execute();
+        $output = new BufferedOutput();
+        $this->console->run(new StringInput('ab-testing:list'), $output);
+
+        Assert::string($output->fetch())->contains('| {"type":"in","attribute":"country","values":["DE"]} |');
     }
 
     /**
@@ -200,9 +215,11 @@ final class ConsoleCommandsTest
             'Experiment "checkout" is stopped, revision 2, but its row is not a valid experiment and the application '
             . "does not get it: column \"variants\" cannot be read. Replace it with ab-testing:update\n",
         );
+        // switched on, it still reaches nobody
+        Assert::same($this->console->run(new StringInput('ab-testing:enable checkout'), new BufferedOutput()), 1);
         Assert::same(
-            $this->run('ab-testing:update checkout \'{"control":1,"green":3}\' green 2 --run --salt=round-2 --targeting=\'{"type":"in","attribute":"country","values":["DE"]}\''),
-            "Experiment \"checkout\" is running, revision 3\n",
+            $this->run('ab-testing:update checkout \'{"control":1,"green":3}\' green 3 --run --salt=round-2 --targeting=\'{"type":"in","attribute":"country","values":["DE"]}\''),
+            "Experiment \"checkout\" is running, revision 4\n",
         );
         $experiment = $this->repository->get('checkout')->experiment;
 

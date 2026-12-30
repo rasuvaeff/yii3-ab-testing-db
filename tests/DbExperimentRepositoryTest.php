@@ -215,6 +215,119 @@ final class DbExperimentRepositoryTest
     }
 
     /**
+     * Written without a decoder that reads it back, the experiment would be gone at once.
+     */
+    public function targetingThatWouldNotBeReadBackIsNotWritten(): void
+    {
+        $refused = [];
+        $this->repository->create(self::experiment('search'));
+
+        foreach ([
+            fn(): ExperimentRecord => $this->repository->create(new Experiment('checkout', ['control' => 1], 'control', targeting: new WeekendRule())),
+            fn(): ExperimentRecord => $this->repository->target('search', new WeekendRule()),
+        ] as $change) {
+            try {
+                $change();
+            } catch (InvalidExperimentException $failure) {
+                $refused[] = strstr($failure->getMessage(), ': ', before_needle: true);
+                Assert::instanceOf($failure->getPrevious(), \InvalidArgumentException::class);
+                Assert::string($failure->getMessage())->contains($failure->getPrevious()->getMessage());
+            }
+        }
+
+        Assert::same($refused, ['Targeting of experiment "checkout" cannot be read back', 'Targeting of experiment "search" cannot be read back']);
+        Assert::count($this->repository->list(), 1);
+        Assert::same($this->repository->get('search')->revision, 1);
+    }
+
+    /**
+     * An old record of a rule of the application may fail its decoder in any way.
+     */
+    public function aDecoderThatFailsLeavesTheOthersAlone(): void
+    {
+        $decoder = new class implements \Rasuvaeff\AbTesting\Targeting\RuleDecoder {
+            public bool $broken = false;
+
+            #[\Override]
+            public function type(): string
+            {
+                return 'weekend';
+            }
+
+            #[\Override]
+            public function decode(array $record, Closure $parse): \Rasuvaeff\AbTesting\Targeting\TargetingRule
+            {
+                return $this->broken ? throw new \ErrorException('Undefined array key "days"') : new WeekendRule();
+            }
+        };
+        $repository = new DbExperimentRepository($this->db, rules: new RuleParser($decoder));
+        $repository->create(new Experiment('checkout', ['control' => 1], 'control', targeting: new WeekendRule()));
+        $repository->create(self::experiment('search'));
+        $decoder->broken = true;
+
+        Assert::equals($repository->getExperiments(), [self::experiment('search')]);
+        Assert::equals($repository->disable('checkout'), new InvalidExperimentRecord('checkout', 'Undefined array key "days"', 'stopped', 2, [
+            'variants' => '{"control":1}', 'fallback_variant' => 'control', 'salt' => 'checkout', 'targeting' => '{"type":"weekend"}',
+        ]));
+    }
+
+    /**
+     * MySQL inside a transaction of the caller that has read before: the row is there, but
+     * out of sight, and only the server knows it is a duplicate.
+     */
+    public function aDuplicateOutOfSightIsADuplicate(): void
+    {
+        foreach ([1062 => ExperimentAlreadyExistsException::class, 1205 => IntegrityException::class] as $code => $exception) {
+            BeforeStatement::of($this->db, 'INSERT', static function () use ($code): void {
+                throw new IntegrityException('The server says no', ['23000', $code, '']);
+            });
+            $failure = null;
+
+            try {
+                $this->repository->create(self::experiment('checkout'));
+            } catch (\Throwable $failure) {
+            }
+
+            Assert::instanceOf($failure, $exception);
+        }
+    }
+
+    #[DataProvider('cacheKeyProvider')]
+    public function aKeyTheCacheWouldRefuseIsRefused(string $key): void
+    {
+        Expect::exception(\InvalidArgumentException::class)
+            ->withMessage('Cache key must not be empty or hold any of {}()/\@:, got "' . $key . '"');
+
+        new DbExperimentRepository($this->db, cache: new MemorySimpleCache(), cacheKey: $key);
+    }
+
+    public static function cacheKeyProvider(): iterable
+    {
+        yield 'reserved' => ['tenant:7'];
+        yield 'empty' => [''];
+    }
+
+    /**
+     * The snapshot of an open transaction may be older than the change that has dropped the
+     * cached rows.
+     */
+    public function aReaderInsideATransactionDoesNotFillTheCache(): void
+    {
+        $cache = new RecordingCache();
+        $repository = new DbExperimentRepository($this->db, cache: $cache);
+        $this->repository->create(self::experiment('checkout'));
+        $this->repository->create(self::experiment('search'));
+
+        $this->db->transaction(static function () use ($repository, $cache): void {
+            Assert::count($repository->getExperiments(), 2);
+            Assert::same($cache->values, []);
+        });
+
+        Assert::count($repository->getExperiments(), 2);
+        Assert::count($cache->values, 1);
+    }
+
+    /**
      * Two people have the same page open: the second does not overwrite the first.
      */
     public function anOldRevisionIsRefused(): void
@@ -580,7 +693,7 @@ final class DbExperimentRepositoryTest
         Assert::same($names($this->repository), ['banner', 'search']);
 
         $records = $repository->list();
-        Assert::equals($records[1], new InvalidExperimentRecord('checkout', $reason, 'running', 1));
+        Assert::equals($records[1], new InvalidExperimentRecord('checkout', $reason, 'running', 1, definition: ['variants' => '{"control":"50","green":50}', 'fallback_variant' => 'control', 'salt' => 'checkout', 'targeting' => null]));
         Assert::same(
             array_map(static fn(object $record): string => $record::class, $records),
             [ExperimentRecord::class, InvalidExperimentRecord::class, ExperimentRecord::class],
@@ -597,9 +710,10 @@ final class DbExperimentRepositoryTest
         $this->repository->create(self::experiment('search'));
         $this->damage('search', ['variants' => 'control']);
         $reason = 'column "variants" cannot be read';
+        $definition = ['variants' => 'control', 'fallback_variant' => 'control', 'salt' => 'search', 'targeting' => null];
 
-        Assert::equals($this->repository->disable('search'), new InvalidExperimentRecord('search', $reason, 'stopped', 2));
-        Assert::equals($this->repository->enable('search', 2), new InvalidExperimentRecord('search', $reason, 'running', 3));
+        Assert::equals($this->repository->disable('search'), new InvalidExperimentRecord('search', $reason, 'stopped', 2, $definition));
+        Assert::equals($this->repository->enable('search', 2), new InvalidExperimentRecord('search', $reason, 'running', 3, $definition));
 
         $refused = [];
 
@@ -954,12 +1068,12 @@ final class DbExperimentRepositoryTest
         $row = new ExperimentRow(new RuleParser());
 
         Assert::equals(
-            $row->read(['name' => 5, 'state' => 7, 'revision' => 'first'] + self::row()),
-            new InvalidExperimentRecord('', 'column "state" cannot be read', '', 0),
+            $row->read(['name' => 5, 'state' => 7, 'revision' => 'first', 'salt' => 5, 'targeting' => '{"type"'] + self::row()),
+            new InvalidExperimentRecord('', 'column "state" cannot be read', '', 0, ['variants' => '{"control":50,"green":50}', 'fallback_variant' => 'control', 'salt' => null, 'targeting' => '{"type"']),
         );
         Assert::equals(
             $row->read(['fallback_variant' => 'blue', 'state' => 'draft', 'revision' => '7'] + self::row()),
-            new InvalidExperimentRecord('checkout', 'Fallback variant "blue" does not exist in experiment "checkout"', 'draft', 7),
+            new InvalidExperimentRecord('checkout', 'Fallback variant "blue" does not exist in experiment "checkout"', 'draft', 7, ['variants' => '{"control":50,"green":50}', 'fallback_variant' => 'blue', 'salt' => 'checkout', 'targeting' => null]),
         );
     }
 
