@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 4.1.1 — 2026-12-31
 
 - **Fixed:** a change that was made, but whose row could not be read again after it, was neither in the history nor
   in the log. The logger gets an error now; the caller still gets the failure of the read (#48).
