@@ -164,6 +164,10 @@ To keep the definitions and drop only the rows of the participants, run
 `./yii ab-testing:cleanup 30` by a schedule. It leaves alone the running tests, the drafts,
 the rows that are not valid, and the names that are not in the table.
 
+Do not enable a test again after its rows are cleaned up: participants who kept a variant
+through a change of the weights would be drawn anew inside the same allocation. Start a
+new one, with another name or salt.
+
 ### A row that is not a valid experiment
 
 A row edited by hand, or written by a version of the library that allowed more, may be
