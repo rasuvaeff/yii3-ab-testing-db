@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Rasuvaeff\Yii3AbTestingDb\Internal;
 
-use Psr\Log\LoggerInterface;
 use Rasuvaeff\Yii3AbTestingDb\ExperimentChange;
 use Rasuvaeff\Yii3AbTestingDb\ExperimentChangeAction;
 use Throwable;
@@ -21,7 +20,7 @@ final readonly class ChangeLog
     public function __construct(
         private ConnectionInterface $db,
         private string $table,
-        private LoggerInterface $logger,
+        private ErrorReport $errors,
     ) {}
 
     /**
@@ -58,7 +57,7 @@ final readonly class ChangeLog
      */
     public function missed(string $name, ExperimentChangeAction $action, Throwable $failure): void
     {
-        $this->logger->error(
+        $this->errors->error(
             'Experiment "{name}" is {action}, but the change is not in its history: {reason}',
             ['name' => $name, 'action' => $action->value, 'reason' => $failure->getMessage()],
         );

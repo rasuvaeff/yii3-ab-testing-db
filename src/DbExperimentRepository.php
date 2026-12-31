@@ -25,8 +25,8 @@ use Rasuvaeff\Yii3AbTestingDb\Exception\ExperimentNotFoundException;
 use Rasuvaeff\Yii3AbTestingDb\Exception\ExperimentRunningException;
 use Rasuvaeff\Yii3AbTestingDb\Exception\RevisionConflictException;
 use Rasuvaeff\Yii3AbTestingDb\Internal\ChangeLog;
+use Rasuvaeff\Yii3AbTestingDb\Internal\ErrorReport;
 use Rasuvaeff\Yii3AbTestingDb\Internal\ExperimentRow;
-use Rasuvaeff\Yii3AbTestingDb\Internal\QuietLogger;
 use Rasuvaeff\Yii3AbTestingDb\Internal\Settings;
 use Throwable;
 use Yiisoft\Db\Connection\ConnectionInterface;
@@ -69,7 +69,7 @@ final readonly class DbExperimentRepository implements LazyExperimentProvider
 
     private ClockInterface $clock;
 
-    private LoggerInterface $logger;
+    private ErrorReport $errors;
 
     private ChangeLog $changes;
 
@@ -103,11 +103,11 @@ final readonly class DbExperimentRepository implements LazyExperimentProvider
         // of a fixed length, whatever the key is: a cache has to take 64 characters and no more
         $this->changingKey = 'ab-testing.changing.' . substr(hash('sha256', $this->cacheKey), 0, 16);
         $this->clock = $clock ?? new SystemClock();
-        $this->logger = new QuietLogger($logger ?? new NullLogger());
+        $this->errors = new ErrorReport($logger ?? new NullLogger());
         $this->changes = new ChangeLog(
             db: $db,
             table: ($changesTable ?? new AbExperimentChangesTableName())->value,
-            logger: $this->logger,
+            errors: $this->errors,
         );
     }
 
@@ -393,7 +393,7 @@ final readonly class DbExperimentRepository implements LazyExperimentProvider
             return $record->experiment;
         }
 
-        $this->logger->error(
+        $this->errors->error(
             'Row "{name}" in the table of experiments is not a valid experiment and is left out: {reason}',
             ['name' => $record->name, 'reason' => $record->reason],
         );
@@ -564,16 +564,23 @@ final readonly class DbExperimentRepository implements LazyExperimentProvider
      */
     private function changed(): void
     {
+        if ($this->cache instanceof CacheInterface) {
+            $this->drop($this->cache);
+        }
+    }
+
+    private function drop(CacheInterface $cache): void
+    {
         try {
             if ($this->db->getTransaction() instanceof TransactionInterface) {
-                $this->cache?->set($this->changingKey, true, $this->cacheTtl);
+                $cache->set($this->changingKey, true, $this->cacheTtl);
             }
         } catch (Throwable) {
             // without the marker a reader may cache the old rows once more, for cacheTtl
         }
 
         try {
-            $this->cache?->delete($this->cacheKey);
+            $cache->delete($this->cacheKey);
         } catch (Throwable) {
             // the change is saved, and what is cached expires on its own
         }

@@ -14,7 +14,7 @@ use Rasuvaeff\PropertyTesting\Sim\SimulationViolation;
 use Rasuvaeff\Yii3AbTestingDb\DbExperimentRepository;
 use Rasuvaeff\Yii3AbTestingDb\ExperimentState;
 use Rasuvaeff\Yii3AbTestingDb\Internal\ChangeLog;
-use Rasuvaeff\Yii3AbTestingDb\Internal\QuietLogger;
+use Rasuvaeff\Yii3AbTestingDb\Internal\ErrorReport;
 use Rasuvaeff\Yii3AbTestingDb\Tests\Support\Database;
 use Rasuvaeff\Yii3AbTestingDb\Tests\Support\FaultyCache;
 use Testo\Assert;
@@ -28,7 +28,7 @@ use Testo\Test;
 #[Test]
 #[Covers(DbExperimentRepository::class)]
 #[Covers(ChangeLog::class)]
-#[Covers(QuietLogger::class)]
+#[Covers(ErrorReport::class)]
 final class RepositoryFaultSweepTest
 {
     public function aStoppedExperimentIsInTheHistoryOrInTheLog(): void
