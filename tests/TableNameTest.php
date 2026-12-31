@@ -6,6 +6,7 @@ namespace Rasuvaeff\Yii3AbTestingDb\Tests;
 
 use InvalidArgumentException;
 use Rasuvaeff\Yii3AbTestingDb\AbAssignmentsTableName;
+use Rasuvaeff\Yii3AbTestingDb\AbExperimentChangesTableName;
 use Rasuvaeff\Yii3AbTestingDb\AbExperimentsTableName;
 use Testo\Assert;
 use Testo\Codecov\Covers;
@@ -15,6 +16,7 @@ use Testo\Test;
 
 #[Test]
 #[Covers(AbAssignmentsTableName::class)]
+#[Covers(AbExperimentChangesTableName::class)]
 #[Covers(AbExperimentsTableName::class)]
 final class TableNameTest
 {
@@ -23,6 +25,7 @@ final class TableNameTest
     {
         Assert::same((new AbExperimentsTableName($name))->value, $name);
         Assert::same((new AbAssignmentsTableName($name))->value, $name);
+        Assert::same((new AbExperimentChangesTableName($name))->value, $name);
     }
 
     public static function validProvider(): iterable
@@ -36,6 +39,7 @@ final class TableNameTest
     {
         Assert::same((new AbExperimentsTableName())->value, 'ab_experiments');
         Assert::same((new AbAssignmentsTableName())->value, 'ab_assignments');
+        Assert::same((new AbExperimentChangesTableName())->value, 'ab_experiment_changes');
     }
 
     #[DataProvider('invalidProvider')]
@@ -52,6 +56,14 @@ final class TableNameTest
         Expect::exception(InvalidArgumentException::class)->withMessage(sprintf('Invalid table name "%s"', $name));
 
         new AbAssignmentsTableName($name);
+    }
+
+    #[DataProvider('invalidProvider')]
+    public function refusesAnythingElseForChanges(string $name): void
+    {
+        Expect::exception(InvalidArgumentException::class)->withMessage(sprintf('Invalid table name "%s"', $name));
+
+        new AbExperimentChangesTableName($name);
     }
 
     public static function invalidProvider(): iterable

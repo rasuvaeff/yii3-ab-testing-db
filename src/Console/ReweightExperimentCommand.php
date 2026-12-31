@@ -31,6 +31,7 @@ final class ReweightExperimentCommand extends ExperimentCommand
             name: $this->argument($input, 'name'),
             variants: self::json($this->argument($input, 'variants'), 'Variants'),
             expectedRevision: $this->revision($input),
+            actor: $this->option($input, 'by'),
         );
     }
 }

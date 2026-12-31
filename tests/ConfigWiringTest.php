@@ -15,12 +15,14 @@ use Rasuvaeff\AbTesting\Experiment;
 use Rasuvaeff\AbTesting\ExperimentProvider;
 use Rasuvaeff\AbTesting\Web\UserIdProvider;
 use Rasuvaeff\Yii3AbTestingDb\AbAssignmentsTableName;
+use Rasuvaeff\Yii3AbTestingDb\AbExperimentChangesTableName;
 use Rasuvaeff\Yii3AbTestingDb\AbExperimentsTableName;
 use Rasuvaeff\Yii3AbTestingDb\Console\DisableExperimentCommand;
 use Rasuvaeff\Yii3AbTestingDb\Console\TargetExperimentCommand;
 use Rasuvaeff\Yii3AbTestingDb\Console\UpdateExperimentCommand;
 use Rasuvaeff\Yii3AbTestingDb\DbAssignmentStore;
 use Rasuvaeff\Yii3AbTestingDb\DbExperimentRepository;
+use Rasuvaeff\Yii3AbTestingDb\Migration\M261231000000CreateAbExperimentChanges;
 use Rasuvaeff\Yii3AbTestingDb\Tests\Support\Database;
 use Testo\Assert;
 use Testo\Codecov\CoversNothing;
@@ -28,9 +30,12 @@ use Testo\Data\DataProvider;
 use Testo\Lifecycle\BeforeTest;
 use Testo\Test;
 use Yiisoft\Db\Connection\ConnectionInterface;
+use Yiisoft\Db\Migration\Informer\NullMigrationInformer;
+use Yiisoft\Db\Migration\MigrationBuilder;
 use Yiisoft\Di\Container;
 use Yiisoft\Di\ContainerConfig;
 use Yiisoft\Di\StateResetter;
+use Yiisoft\Injector\Injector;
 use Yiisoft\Test\Support\Clock\StaticClock;
 use Yiisoft\Test\Support\Log\SimpleLogger;
 use Yiisoft\Test\Support\SimpleCache\MemorySimpleCache;
@@ -155,15 +160,32 @@ final class ConfigWiringTest
 
     public function theNamesOfTheTablesComeFromTheParams(): void
     {
-        $container = $this->container([], ['tablePrefix' => 'shop_', 'table' => 'experiments', 'assignmentsTable' => 'assignments']);
+        $container = $this->container([], ['tablePrefix' => 'shop_', 'table' => 'experiments', 'assignmentsTable' => 'assignments', 'changesTable' => 'changes']);
 
         Assert::same($container->get(AbExperimentsTableName::class)->value, 'shop_experiments');
         Assert::same($container->get(AbAssignmentsTableName::class)->value, 'shop_assignments');
+        Assert::same($container->get(AbExperimentChangesTableName::class)->value, 'shop_changes');
+    }
+
+    public function theHistoryIsInTheTableOfTheParams(): void
+    {
+        $container = $this->container([], ['changesTable' => 'shop_changes']);
+        $container->get(Injector::class)->make(M261231000000CreateAbExperimentChanges::class)
+            ->up(new MigrationBuilder($this->db, new NullMigrationInformer()));
+        $repository = $container->get(DbExperimentRepository::class);
+        $repository->create(new Experiment('checkout', ['control' => 1], 'control'));
+
+        Assert::count($repository->history('checkout'), 1);
+        Assert::same((new DbExperimentRepository($this->db))->history('checkout'), []);
     }
 
     public function theCommandsAreBuiltByTheContainer(): void
     {
         $container = $this->container([]);
+
+        foreach ((require __DIR__ . '/../config/params.php')['yiisoft/yii-console']['commands'] as $name => $class) {
+            Assert::same($container->get($class)->getName(), $name);
+        }
 
         Assert::same($container->get(DisableExperimentCommand::class)->getName(), 'ab-testing:disable');
         Assert::same($container->get(TargetExperimentCommand::class)->getName(), 'ab-testing:target');

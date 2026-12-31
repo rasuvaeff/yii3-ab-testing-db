@@ -26,6 +26,6 @@ final class DisableExperimentCommand extends ExperimentCommand
     #[\Override]
     protected function change(InputInterface $input): ExperimentRecord|InvalidExperimentRecord
     {
-        return $this->experiments->disable($this->argument($input, 'name'), $this->revision($input));
+        return $this->experiments->disable($this->argument($input, 'name'), $this->revision($input), $this->option($input, 'by'));
     }
 }

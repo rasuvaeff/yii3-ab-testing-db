@@ -27,7 +27,7 @@ final readonly class WeekendRule implements RuleDecoder, TargetingRule
     }
 
     #[\Override]
-    public function matches(AssignmentContext $context): bool
+    public function matches(AssignmentContext $context, ?string $subjectId): bool
     {
         return \in_array($context->getAttributes()['weekday'] ?? null, [6, 7], strict: true);
     }

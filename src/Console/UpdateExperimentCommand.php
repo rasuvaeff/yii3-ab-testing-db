@@ -40,6 +40,7 @@ final class UpdateExperimentCommand extends ExperimentCommand
         return $this->experiments->update(
             experiment: $this->definition($input, $this->rules),
             expectedRevision: $this->revision($input) ?? throw new InvalidArgumentException('Revision must be a number, got nothing'),
+            actor: $this->option($input, 'by'),
         );
     }
 }

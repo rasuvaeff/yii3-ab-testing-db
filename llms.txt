@@ -17,6 +17,8 @@ composer require rasuvaeff/yii3-ab-testing-db
 - Change experiments through the repository or the commands, not with SQL: they check the definition, raise the revision and drop the cache.
 - New weights or a new salt start a new count in the report.
 - The commands check no rights.
+- The history is written after a change and never stops it: without its table (`migrate:up` of 4.1 not run) the change is made and the PSR-3 log gets an error.
+- Delete a test after it is gone from the code: `assign()` throws `UnknownExperimentException` for it. The same name, weights, salt and targeting later is the same allocation, with the old events in its report.
 - A row that is not a valid experiment (edited by hand, or stored by a version that allowed more) does not break the others: the application does not get it, `assign()` of the core throws `UnknownExperimentException` for it, and the reason is in `ab-testing:list`, in the PSR-3 log and in `get()`. `disable`/`enable` work on it, `update` replaces it, `reweight`/`target` refuse.
 - `enable()`/`disable()` without a revision are never refused. `reweight()`/`target()` without one take the revision they read and are refused with `RevisionConflictException` when somebody changes the experiment in that moment.
 - A change inside a transaction of the caller turns the cache off for `cacheTtl` seconds (every request reads the table): only the caller knows when it is committed.
@@ -29,6 +31,7 @@ composer require rasuvaeff/yii3-ab-testing-db
     'tablePrefix' => '',
     'table' => 'ab_experiments',
     'assignmentsTable' => 'ab_assignments',
+    'changesTable' => 'ab_experiment_changes',
     'cacheTtl' => 60,     // seconds, 0: no cache
     'cacheKey' => null,   // set it when two databases share a cache; not empty, none of {}()/\@:
 ],
@@ -44,8 +47,13 @@ composer require rasuvaeff/yii3-ab-testing-db
 ./yii ab-testing:target checkout '{"type":"attribute","attribute":"device","value":"phone"}' [revision]
 ./yii ab-testing:target checkout everyone
 ./yii ab-testing:update checkout '{"control":50,"green":50}' control <revision> [--run] [--targeting='<json>'] [--salt=<salt>]
-./yii ab-testing:list
+./yii ab-testing:list      # warns about running tests whose `share` rules have one salt and overlap
+./yii ab-testing:history checkout [--limit=50]
+./yii ab-testing:delete checkout [revision]   # not a running one; with the kept variants
+./yii ab-testing:cleanup 30                   # kept variants of tests stopped 30 or more days ago
 ```
+
+Every command that changes something takes `--by=<who>`, shown by `ab-testing:history`.
 
 `ab-testing:update` writes the whole definition anew, as `create` would: an option that
 is left out takes its default, not the value of the row, and without `--run` the
@@ -57,21 +65,27 @@ stored, tells why a row is not valid, and exits with 1 when there is one; so doe
 
 Classes, in `Rasuvaeff\Yii3AbTestingDb\Console`: `CreateExperimentCommand`,
 `UpdateExperimentCommand`, `EnableExperimentCommand`, `DisableExperimentCommand`,
-`ReweightExperimentCommand`, `TargetExperimentCommand`, `ListExperimentsCommand`.
-Migrations: `M261229000000CreateAbExperiments`, `M261229000001CreateAbAssignments`.
-Both tables have a primary key: `name`, and (`experiment`, `subject_id`).
+`ReweightExperimentCommand`, `TargetExperimentCommand`, `ListExperimentsCommand`,
+`ExperimentHistoryCommand`, `DeleteExperimentCommand`, `CleanupAssignmentsCommand`.
+Migrations: `M261229000000CreateAbExperiments`, `M261229000001CreateAbAssignments`,
+`M261231000000CreateAbExperimentChanges`.
+Primary keys: `name`; (`experiment`, `subject_id`); `id`.
 
 ## API
 
 ```php
 use Rasuvaeff\AbTesting\Experiment;
 use Rasuvaeff\Yii3AbTestingDb\AbAssignmentsTableName;
+use Rasuvaeff\Yii3AbTestingDb\AbExperimentChangesTableName;
 use Rasuvaeff\Yii3AbTestingDb\AbExperimentsTableName;
 use Rasuvaeff\Yii3AbTestingDb\DbAssignmentStore;
 use Rasuvaeff\Yii3AbTestingDb\DbExperimentRepository;
 use Rasuvaeff\Yii3AbTestingDb\Exception\ExperimentAlreadyExistsException;
 use Rasuvaeff\Yii3AbTestingDb\Exception\ExperimentNotFoundException;
+use Rasuvaeff\Yii3AbTestingDb\Exception\ExperimentRunningException;
 use Rasuvaeff\Yii3AbTestingDb\Exception\RevisionConflictException;
+use Rasuvaeff\Yii3AbTestingDb\ExperimentChange;
+use Rasuvaeff\Yii3AbTestingDb\ExperimentChangeAction;
 use Rasuvaeff\Yii3AbTestingDb\ExperimentRecord;
 use Rasuvaeff\Yii3AbTestingDb\ExperimentState;
 use Rasuvaeff\Yii3AbTestingDb\InvalidExperimentRecord;
@@ -89,7 +103,15 @@ $experiments->reweight('checkout', ['control' => 20, 'green' => 80]); // Invalid
 $experiments->target('checkout', $rule);   // null: everyone
 $experiments->update($experiment, expectedRevision: 5); // the whole definition, whatever the row holds
 $experiments->get('checkout');             // ExperimentNotFoundException, InvalidExperimentException
-$experiments->getExperiments();            // list<Experiment> for the application, without the rows that are not valid
+$experiments->getExperiments();            // list<Experiment> without the rows that are not valid
+$experiments->getDefinitions();            // name => Closure(): ?Experiment, what the application reads: only the asked row is decoded
+$experiments->delete('checkout');          // ExperimentRunningException; kept variants: $store->deleteExperiment()
+
+// the last parameter of every method that changes something: who does it
+$experiments->disable('checkout', actor: 'anna');
+foreach ($experiments->history('checkout', 50) as $change) { // list<ExperimentChange>, the last first, a deleted experiment too
+    $change->action; $change->actor; $change->changedAt; $change->revision; $change->state; $change->definition; // ExperimentChangeAction, ?string, UTC, …
+}
 
 foreach ($experiments->list() as $row) {   // list<ExperimentRecord|InvalidExperimentRecord>
     if ($row instanceof InvalidExperimentRecord) {

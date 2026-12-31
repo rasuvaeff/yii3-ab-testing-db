@@ -30,6 +30,6 @@ final class CreateExperimentCommand extends ExperimentCommand
     #[\Override]
     protected function change(InputInterface $input): ExperimentRecord
     {
-        return $this->experiments->create($this->definition($input, $this->rules));
+        return $this->experiments->create($this->definition($input, $this->rules), $this->option($input, 'by'));
     }
 }

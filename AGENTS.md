@@ -66,10 +66,18 @@ make release-check
 - A write is guarded by the revision in its `WHERE`, not by a lock. `enable()` and
   `disable()` are one `UPDATE` that reads nothing: without a revision they are never
   refused, and they work on a row that cannot be decoded.
-- **One row must not take the others down.** `getExperiments()` leaves out a row that is
-  not a valid experiment and logs it; `list()` gives an `InvalidExperimentRecord` for
+- **One row must not take the others down.** `getExperiments()` and `getDefinitions()` leave
+  out a row that is not a valid experiment and log it; `list()` gives an `InvalidExperimentRecord` for
   it; only `get()`, `reweight()` and `target()` throw. `update()` must never read the
   definition it replaces.
+- **The history never stops a change.** `Internal\ChangeLog` writes after the change and
+  after the cache is dropped, in a transaction of its own (a savepoint inside the
+  caller's), and a failure goes to the logger. Do not put the switch and its history into
+  one transaction. The actor is only what the caller passed: never a guess.
+- `delete()` has the state in its `WHERE`: a test started in that moment is not deleted.
+  `ab-testing:delete` deletes the row and the kept variants in one transaction, because
+  `ab-testing:cleanup` does not touch names that are not in the table.
+- `getDefinitions()` decodes nothing: a page pays for the experiments it asks for.
 - The cache holds rows, not objects: an update of the library must find nothing it
   cannot read. A cache that fails is never an error, and is not written to.
 - A change inside a transaction of the caller writes a marker beside the cached rows:

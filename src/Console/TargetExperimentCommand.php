@@ -40,6 +40,7 @@ final class TargetExperimentCommand extends ExperimentCommand
             name: $this->argument($input, 'name'),
             targeting: $targeting === 'everyone' ? null : $this->rules->parse(self::json($targeting, 'Targeting')),
             expectedRevision: $this->revision($input),
+            actor: $this->option($input, 'by'),
         );
     }
 }

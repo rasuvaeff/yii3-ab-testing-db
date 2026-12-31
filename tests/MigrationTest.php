@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace Rasuvaeff\Yii3AbTestingDb\Tests;
 
 use Rasuvaeff\Yii3AbTestingDb\AbAssignmentsTableName;
+use Rasuvaeff\Yii3AbTestingDb\AbExperimentChangesTableName;
 use Rasuvaeff\Yii3AbTestingDb\AbExperimentsTableName;
 use Rasuvaeff\Yii3AbTestingDb\Migration\M261229000000CreateAbExperiments;
 use Rasuvaeff\Yii3AbTestingDb\Migration\M261229000001CreateAbAssignments;
+use Rasuvaeff\Yii3AbTestingDb\Migration\M261231000000CreateAbExperimentChanges;
 use Rasuvaeff\Yii3AbTestingDb\Tests\Support\Database;
 use Testo\Assert;
 use Testo\Codecov\Covers;
@@ -28,24 +30,31 @@ use Yiisoft\Test\Support\Container\SimpleContainer;
 #[Test]
 #[Covers(M261229000000CreateAbExperiments::class)]
 #[Covers(M261229000001CreateAbAssignments::class)]
+#[Covers(M261231000000CreateAbExperimentChanges::class)]
 final class MigrationTest
 {
-    public function theDocumentedRegistrationCreatesAndDropsBothTables(): void
+    public function theDocumentedRegistrationCreatesAndDropsTheTables(): void
     {
         $db = Database::empty();
         $migrations = $this->apply($db, []);
 
-        Assert::same($migrations, [M261229000000CreateAbExperiments::class, M261229000001CreateAbAssignments::class]);
+        Assert::same($migrations, [M261229000000CreateAbExperiments::class, M261229000001CreateAbAssignments::class, M261231000000CreateAbExperimentChanges::class]);
         Assert::same(self::columns($db, 'ab_experiments'), [
             'name', 'state', 'variants', 'fallback_variant', 'salt', 'targeting', 'revision', 'created_at', 'updated_at',
         ]);
         Assert::same(self::columns($db, 'ab_assignments'), [
             'experiment', 'subject_id', 'variant', 'salt_fingerprint', 'allocation_id', 'stored_at',
         ]);
+        Assert::same(self::columns($db, 'ab_experiment_changes'), [
+            'id', 'experiment', 'action', 'actor', 'changed_at', 'revision', 'state', 'variants', 'fallback_variant', 'salt', 'targeting',
+        ]);
 
         $this->revert($db, []);
 
-        Assert::same([self::columns($db, 'ab_experiments'), self::columns($db, 'ab_assignments')], [null, null]);
+        Assert::same(
+            array_map(static fn(string $table): ?array => self::columns($db, $table), ['ab_experiments', 'ab_assignments', 'ab_experiment_changes']),
+            [null, null, null],
+        );
     }
 
     public function theNamesComeFromTheContainer(): void
@@ -54,11 +63,13 @@ final class MigrationTest
         $names = [
             AbExperimentsTableName::class => new AbExperimentsTableName('shop_experiments'),
             AbAssignmentsTableName::class => new AbAssignmentsTableName('shop_assignments'),
+            AbExperimentChangesTableName::class => new AbExperimentChangesTableName('shop_changes'),
         ];
         $this->apply($db, $names);
 
         Assert::notNull(self::columns($db, 'shop_experiments'));
         Assert::notNull(self::columns($db, 'shop_assignments'));
+        Assert::notNull(self::columns($db, 'shop_changes'));
         Assert::null(self::columns($db, 'ab_experiments'));
 
         $this->revert($db, $names);
@@ -94,6 +105,25 @@ final class MigrationTest
             str_replace('.', '_', $table) . '_subject' => [['subject_id'], false],
         ]);
         Assert::same($db->getTableSchema($name, refresh: true)?->getPrimaryKey(), ['experiment', 'subject_id']);
+    }
+
+    #[DataProvider('schemasProvider')]
+    public function changesHaveAKeyAndAnIndexOfTheExperiment(string $schema): void
+    {
+        $db = Database::empty();
+        $table = $schema === '' ? 'shop_changes' : self::schemaOf($db) . '.shop_changes';
+        $this->apply($db, [AbExperimentChangesTableName::class => new AbExperimentChangesTableName($table)]);
+        $name = str_replace('main.', '', $table);
+        $indexes = [];
+
+        foreach ($db->getSchema()->getTableIndexes($name) as $index) {
+            if (!$index->isPrimaryKey) {
+                $indexes[$index->name] = [$index->columnNames, $index->isUnique];
+            }
+        }
+
+        Assert::same($indexes, [str_replace('.', '_', $table) . '_experiment' => [['experiment'], false]]);
+        Assert::same($db->getTableSchema($name, refresh: true)?->getPrimaryKey(), ['id']);
     }
 
     public function experimentsHaveAPrimaryKey(): void
@@ -146,7 +176,7 @@ final class MigrationTest
     {
         [$migrator, $service] = $this->tools($db, $services);
 
-        foreach ([M261229000001CreateAbAssignments::class, M261229000000CreateAbExperiments::class] as $name) {
+        foreach ([M261231000000CreateAbExperimentChanges::class, M261229000001CreateAbAssignments::class, M261229000000CreateAbExperiments::class] as $name) {
             $migration = $service->makeRevertibleMigration($name);
             Assert::instanceOf($migration, RevertibleMigrationInterface::class);
             $migrator->down($migration);

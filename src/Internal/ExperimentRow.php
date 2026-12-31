@@ -68,9 +68,9 @@ final readonly class ExperimentRow
                     targeting: isset($row['targeting']) ? $this->rules->parse(self::decoded($row, 'targeting')) : null,
                 ),
                 state: $state,
-                revision: self::revision($row) ?? throw self::unreadable('revision'),
-                createdAt: self::date($row, 'created_at') ?? throw self::unreadable('created_at'),
-                updatedAt: self::date($row, 'updated_at') ?? throw self::unreadable('updated_at'),
+                revision: self::number($row),
+                createdAt: self::time($row, 'created_at'),
+                updatedAt: self::time($row, 'updated_at'),
             );
         } catch (Throwable $failure) {
             // a rule of the application may fail in any way, and one row must not take the others down
@@ -158,6 +158,26 @@ final readonly class ExperimentRow
         return isset($row[$column]) && \is_string($row[$column])
             ? DateTimeImmutable::createFromFormat(self::DATE_FORMAT, $row[$column], new DateTimeZone('UTC')) ?: null
             : null;
+    }
+
+    /**
+     * The revision this package has written.
+     *
+     * @param array<array-key, mixed> $row
+     */
+    public static function number(array $row): int
+    {
+        return self::revision($row) ?? throw self::unreadable('revision');
+    }
+
+    /**
+     * A time this package has written.
+     *
+     * @param array<array-key, mixed> $row
+     */
+    public static function time(array $row, string $column): DateTimeImmutable
+    {
+        return self::date($row, $column) ?? throw self::unreadable($column);
     }
 
     /**

@@ -9,6 +9,7 @@ use Psr\SimpleCache\CacheInterface;
 use Rasuvaeff\AbTesting\ExperimentProvider;
 use Rasuvaeff\AbTesting\Targeting\RuleParser;
 use Rasuvaeff\Yii3AbTestingDb\AbAssignmentsTableName;
+use Rasuvaeff\Yii3AbTestingDb\AbExperimentChangesTableName;
 use Rasuvaeff\Yii3AbTestingDb\AbExperimentsTableName;
 use Rasuvaeff\Yii3AbTestingDb\DbAssignmentStore;
 use Rasuvaeff\Yii3AbTestingDb\DbExperimentRepository;
@@ -24,6 +25,7 @@ $optional = static fn (ContainerInterface $container, string $id): ?object => $c
 return [
     AbExperimentsTableName::class => static fn (): AbExperimentsTableName => $settings()->experimentsTable,
     AbAssignmentsTableName::class => static fn (): AbAssignmentsTableName => $settings()->assignmentsTable,
+    AbExperimentChangesTableName::class => static fn (): AbExperimentChangesTableName => $settings()->changesTable,
     ExperimentProvider::class => DbExperimentRepository::class,
     DbExperimentRepository::class => static fn (
         ConnectionInterface $db,
@@ -37,6 +39,7 @@ return [
         cacheKey: $settings()->cacheKey,
         clock: $optional($container, ClockInterface::class),
         logger: $optional($container, LoggerInterface::class),
+        changesTable: $settings()->changesTable,
     ),
     DbAssignmentStore::class => static fn (
         ConnectionInterface $db,

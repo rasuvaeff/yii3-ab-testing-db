@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+Run `./yii migrate:up`: there is a new table, `ab_experiment_changes`. Until then changes
+are made as before, each with an error in the log that its history is not written.
+
+- History of the changes: `ab-testing:history`, `DbExperimentRepository::history()`. The
+  changing commands take `--by`, the changing methods `actor`.
+- `ab-testing:delete` and `DbExperimentRepository::delete()` for an experiment that is not
+  running; `ab-testing:cleanup <days>` for the kept variants of experiments stopped long ago.
+- Needs `rasuvaeff/ab-testing` 0.2, with the targeting rule `share`. `ab-testing:list` warns
+  when such rules of running experiments have one salt and overlap. Update every server
+  before the first `share` rule is written: 4.0 takes such a row for one that is not valid.
+- A targeting rule of your own needs the second parameter of `matches()`, `?string
+  $subjectId`; a `RuleDecoder` of the type `share` is refused.
+- A request decodes only the experiments it asks for: with 1000 of them 1 ms instead of 26.
+  A row that is not valid is logged when its experiment is asked for, not on every request.
+- `symfony/console` 8 is allowed.
+
 ## 4.0.0 — 2026-12-30
 
 New code on `rasuvaeff/ab-testing`. See UPGRADE.md.

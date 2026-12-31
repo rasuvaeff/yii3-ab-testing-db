@@ -13,7 +13,8 @@ description: >-
 
 # rasuvaeff/yii3-ab-testing-db
 
-Experiments in the table `ab_experiments`, kept variants in `ab_assignments`. The API
+Experiments in the table `ab_experiments`, kept variants in `ab_assignments`, the history
+of changes in `ab_experiment_changes`. The API
 with examples is in `vendor/rasuvaeff/yii3-ab-testing-db/llms.txt`; experiments and
 targeting rules are described in the skill `rasuvaeff-ab-testing`.
 
@@ -32,8 +33,11 @@ targeting rules are described in the skill `rasuvaeff-ab-testing`.
 
 | Want | Do |
 |---|---|
-| From a terminal | `./yii ab-testing:create`, `enable`, `reweight`, `target`, `disable`, `update`, `list` |
+| From a terminal | `./yii ab-testing:create`, `enable`, `reweight`, `target`, `disable`, `update`, `list`, `history`, `delete`, `cleanup`; `--by=<who>` names the operator in the history |
 | From an admin page | `DbExperimentRepository`, with the revision the operator saw; show `RevisionConflictException` as "somebody has changed it". `list()` has an `InvalidExperimentRecord` for a row that is not valid: show it with its `reason` |
+| Know who did it | Pass `actor:` as the last argument of every changing method, the login of the operator and not a text from the request; `history()` shows it |
+| End it | Out of the code, `disable`, wait for `cacheTtl`, `delete`. A test that replaces it takes a new name or salt, or the old events are in its report |
+| Drop old rows of participants | `ab-testing:cleanup <days>` by a schedule |
 | In a release | A migration that calls `DbExperimentRepository::create()` |
 | Stop it now | `disable` without a revision: it is never refused, also on a row that is not valid |
 | Inside a transaction of your own | Works; the cache is off for `cacheTtl` seconds after it, because only you know when it is committed |
@@ -56,12 +60,13 @@ has.
 | `RevisionConflictException` from `reweight` or `target` without a revision | Somebody changed the experiment in the same moment; nothing was overwritten, run it again |
 | The table is read on every request for a minute | A change was made inside a transaction: the cache is off for `cacheTtl` seconds |
 | `Param "…cacheKey" must not be empty or hold any of {}()/\@:` | PSR-16 reserves these characters: choose another key |
+| `the change is not in its history` in the log | The migration `M261231000000CreateAbExperimentChanges` has not run, or `changesTable` names another table. The change itself is made |
+| `do not exclude each other` in `ab-testing:list` | Running tests have `share` rules with one salt and ranges that overlap: fix a range, or give one another salt when they may meet |
 | `migrate:up` finds nothing | The namespace is missing in `sourceNamespaces` |
 
 ## Never
 
-- SQL that changes `ab_experiments`: no check, no revision, no cache reset. The one
-  exception is deleting a row whose name is not a name of an experiment: nothing else
-  can address it.
+- SQL that changes `ab_experiments`: no check, no revision, no cache reset. A row
+  whose name is not a name of an experiment is deleted with `ab-testing:delete`.
 - The commands or the repository without access control in front.
 - An email as the subject id: it stays in `ab_assignments` until `forget()`.
