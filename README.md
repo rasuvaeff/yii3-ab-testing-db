@@ -142,7 +142,9 @@ foreach ($experiments->history('checkout') as $change) {
 
 The name is cut to 64 characters; control characters and broken UTF-8 are removed. The
 history is written after the change and never stands in its way: when it cannot be
-written, the change is made and the logger gets an error. This is also what happens until
+written, the change is made and the logger gets an error. The same error tells of a change
+whose row could not be read again: the caller gets an exception then, but the change is
+made. A logger that throws is ignored. An error in the log is also what happens until
 the migration of 4.1 has run. A row changed with SQL leaves no trace. The rows are not
 deleted by themselves, with the test neither.
 

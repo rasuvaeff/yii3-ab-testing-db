@@ -72,7 +72,7 @@ final class ConsoleCommandsTest
     public function setUp(): void
     {
         $this->db = Database::migrated();
-        $this->clock = new StaticClock(new DateTimeImmutable('2026-12-31 12:00:00 UTC'));
+        $this->clock = new StaticClock(new DateTimeImmutable('2020-12-31 12:00:00 UTC'));
         $this->repository = new DbExperimentRepository($this->db, clock: $this->clock);
         $this->assignments = new DbAssignmentStore($this->db);
         $this->console = new Application();
@@ -334,20 +334,20 @@ final class ConsoleCommandsTest
             +---------------------+--------------------+------------+----------+---------+---------------+----------+----------+-----------+
             | When, UTC           | Who                | What       | Revision | State   | Variants      | Fallback | Salt     | Targeting |
             +---------------------+--------------------+------------+----------+---------+---------------+----------+----------+-----------+
-            | 2026-12-31 12:00:00 | anna               | deleted    | 7        | stopped | {"control":3} | control  | checkout | everyone  |
-            | 2026-12-31 12:00:00 |                    | disabled   | 7        | stopped | {"control":3} | control  | checkout | everyone  |
-            | 2026-12-31 12:00:00 | anna               | disabled   | 6        | stopped | {"control":3} | control  | checkout | everyone  |
-            | 2026-12-31 12:00:00 | anna               | updated    | 5        | running | {"control":3} | control  | checkout | everyone  |
-            | 2026-12-31 12:00:00 | anna               | targeted   | 4        | running | {"control":2} | control  | checkout | everyone  |
-            | 2026-12-31 12:00:00 | anna               | reweighted | 3        | running | {"control":2} | control  | checkout | everyone  |
-            | 2026-12-31 12:00:00 | <info>boris</info> | enabled    | 2        | running | {"control":1} | control  | checkout | everyone  |
-            | 2026-12-31 12:00:00 | anna               | created    | 1        | draft   | {"control":1} | control  | checkout | everyone  |
+            | 2020-12-31 12:00:00 | anna               | deleted    | 7        | stopped | {"control":3} | control  | checkout | everyone  |
+            | 2020-12-31 12:00:00 |                    | disabled   | 7        | stopped | {"control":3} | control  | checkout | everyone  |
+            | 2020-12-31 12:00:00 | anna               | disabled   | 6        | stopped | {"control":3} | control  | checkout | everyone  |
+            | 2020-12-31 12:00:00 | anna               | updated    | 5        | running | {"control":3} | control  | checkout | everyone  |
+            | 2020-12-31 12:00:00 | anna               | targeted   | 4        | running | {"control":2} | control  | checkout | everyone  |
+            | 2020-12-31 12:00:00 | anna               | reweighted | 3        | running | {"control":2} | control  | checkout | everyone  |
+            | 2020-12-31 12:00:00 | <info>boris</info> | enabled    | 2        | running | {"control":1} | control  | checkout | everyone  |
+            | 2020-12-31 12:00:00 | anna               | created    | 1        | draft   | {"control":1} | control  | checkout | everyone  |
             +---------------------+--------------------+------------+----------+---------+---------------+----------+----------+-----------+
 
             TEXT);
 
         foreach ([1 => 1, 2 => 2, 99_999 => 8] as $limit => $shown) {
-            Assert::same(substr_count($this->run('ab-testing:history checkout --limit=' . $limit), '2026-12-31'), $shown);
+            Assert::same(substr_count($this->run('ab-testing:history checkout --limit=' . $limit), '2020-12-31'), $shown);
         }
     }
 

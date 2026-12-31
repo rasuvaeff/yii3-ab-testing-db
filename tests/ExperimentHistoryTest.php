@@ -174,6 +174,60 @@ final class ExperimentHistoryTest
     }
 
     /**
+     * The caller gets the failure, and must not be the only one who knows of the change.
+     */
+    public function aChangeThatCannotBeReadAgainIsReported(): void
+    {
+        $this->repository->create(self::experiment());
+        $log = new SimpleLogger();
+        $repository = new DbExperimentRepository($this->db, logger: $log);
+        BeforeStatement::of($this->db, 'UPDATE', function (): void {
+            BeforeStatement::of($this->db, 'SELECT', static fn() => throw new \RuntimeException('server has gone away'));
+        });
+
+        try {
+            $repository->disable('checkout');
+            Assert::true(actual: false, message: 'disable() should have failed');
+        } catch (\RuntimeException $failure) {
+            Assert::same($failure->getMessage(), 'server has gone away');
+        }
+
+        Assert::same($this->repository->get('checkout')->state, ExperimentState::Stopped);
+        Assert::count($this->repository->history('checkout'), 1);
+        Assert::same($log->getMessages(), [[
+            'level' => 'error',
+            'message' => 'Experiment "checkout" is disabled, but the change is not in its history: server has gone away',
+            'context' => ['name' => 'checkout', 'action' => 'disabled', 'reason' => 'server has gone away'],
+        ]]);
+    }
+
+    public function aLoggerThatFailsBreaksNothing(): void
+    {
+        $this->repository->create(self::experiment());
+        $this->repository->create(new Experiment('broken', ['control' => 1], 'control'));
+        $this->db->createCommand()->update('ab_experiments', ['variants' => 'nonsense'], ['name' => 'broken'])->execute();
+        $this->db->createCommand()->dropTable('ab_experiment_changes')->execute();
+        $log = new class extends \Psr\Log\AbstractLogger {
+            public int $asked = 0;
+
+            #[\Override]
+            public function log(mixed $level, string|\Stringable $message, array $context = []): never
+            {
+                ++$this->asked;
+
+                throw new \RuntimeException('no space left on device');
+            }
+        };
+        $repository = new DbExperimentRepository($this->db, logger: $log);
+
+        Assert::count($repository->getExperiments(), 1);
+        Assert::instanceOf($repository->disable('checkout'), ExperimentRecord::class);
+        $repository->delete('checkout');
+        Assert::count($this->repository->list(), 1);
+        Assert::same($log->asked, 3);
+    }
+
+    /**
      * PostgreSQL refuses everything after a failed statement of a transaction.
      */
     public function aHistoryThatFailsDoesNotBreakTheTransactionOfTheCaller(): void
