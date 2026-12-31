@@ -8,6 +8,7 @@ use Rasuvaeff\AbTesting\Targeting\TargetingRule;
 use Rasuvaeff\Yii3AbTestingDb\DbExperimentRepository;
 use Rasuvaeff\Yii3AbTestingDb\ExperimentRecord;
 use Rasuvaeff\Yii3AbTestingDb\Internal\ExperimentRow;
+use Rasuvaeff\Yii3AbTestingDb\Internal\ShareOverlaps;
 use Rasuvaeff\Yii3AbTestingDb\InvalidExperimentRecord;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
@@ -17,7 +18,8 @@ use Symfony\Component\Console\Output\OutputInterface;
 
 /**
  * Shows every row, and a row that is not a valid experiment with the reason. Exits with
- * an error when there is such a row, so it also checks a table edited by hand.
+ * an error when there is such a row, so it also checks a table edited by hand. Warns when
+ * running experiments with one salt of a `share` rule let the same subjects in.
  *
  * @api
  */
@@ -45,6 +47,18 @@ final class ListExperimentsCommand extends Command
                 $output->writeln(sprintf('Row "%s" is not a valid experiment: %s', $record->name, $record->reason));
                 $code = self::FAILURE;
             }
+        }
+
+        foreach (ShareOverlaps::find($records) as $overlap) {
+            // two tests may share visitors on purpose, so it is not an error
+            $output->writeln(sprintf(
+                'Experiments "%s" and "%s" both take slots %d to %d of the salt "%s": they do not exclude each other',
+                $overlap['first'],
+                $overlap['second'],
+                $overlap['from'],
+                $overlap['to'],
+                $overlap['salt'],
+            ));
         }
 
         return $code;

@@ -6,6 +6,7 @@ namespace Rasuvaeff\Yii3AbTestingDb\Tests\Support;
 
 use Rasuvaeff\Yii3AbTestingDb\Migration\M261229000000CreateAbExperiments;
 use Rasuvaeff\Yii3AbTestingDb\Migration\M261229000001CreateAbAssignments;
+use Rasuvaeff\Yii3AbTestingDb\Migration\M261231000000CreateAbExperimentChanges;
 use Yiisoft\Db\Cache\SchemaCache;
 use Yiisoft\Db\Connection\ConnectionInterface;
 use Yiisoft\Db\Migration\Informer\NullMigrationInformer;
@@ -26,7 +27,7 @@ use Yiisoft\Test\Support\SimpleCache\MemorySimpleCache;
  */
 final class Database
 {
-    private const array TABLES = ['ab_experiments', 'ab_assignments', 'shop_experiments', 'shop_assignments', 'migration'];
+    private const array TABLES = ['ab_experiments', 'ab_assignments', 'ab_experiment_changes', 'shop_experiments', 'shop_assignments', 'shop_changes', 'migration'];
 
     private static ?ConnectionInterface $current = null;
 
@@ -48,6 +49,7 @@ final class Database
         $builder = new MigrationBuilder($db, new NullMigrationInformer());
         (new M261229000000CreateAbExperiments())->up($builder);
         (new M261229000001CreateAbAssignments())->up($builder);
+        (new M261231000000CreateAbExperimentChanges())->up($builder);
 
         return $db;
     }

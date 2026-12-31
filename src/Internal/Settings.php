@@ -6,6 +6,7 @@ namespace Rasuvaeff\Yii3AbTestingDb\Internal;
 
 use InvalidArgumentException;
 use Rasuvaeff\Yii3AbTestingDb\AbAssignmentsTableName;
+use Rasuvaeff\Yii3AbTestingDb\AbExperimentChangesTableName;
 use Rasuvaeff\Yii3AbTestingDb\AbExperimentsTableName;
 
 /**
@@ -22,6 +23,8 @@ final readonly class Settings
 
     public AbAssignmentsTableName $assignmentsTable;
 
+    public AbExperimentChangesTableName $changesTable;
+
     /** Seconds; 0 turns the cache off. */
     public int $cacheTtl;
 
@@ -29,7 +32,7 @@ final readonly class Settings
 
     public function __construct(mixed $params)
     {
-        $keys = ['tablePrefix', 'table', 'assignmentsTable', 'cacheTtl', 'cacheKey'];
+        $keys = ['tablePrefix', 'table', 'assignmentsTable', 'changesTable', 'cacheTtl', 'cacheKey'];
 
         if (!\is_array($params)) {
             throw new InvalidArgumentException(sprintf('Params "%s" must be an array', self::ROOT));
@@ -45,6 +48,9 @@ final readonly class Settings
         $this->experimentsTable = new AbExperimentsTableName($prefix . self::string('table', $params['table'] ?? 'ab_experiments'));
         $this->assignmentsTable = new AbAssignmentsTableName(
             $prefix . self::string('assignmentsTable', $params['assignmentsTable'] ?? 'ab_assignments'),
+        );
+        $this->changesTable = new AbExperimentChangesTableName(
+            $prefix . self::string('changesTable', $params['changesTable'] ?? 'ab_experiment_changes'),
         );
         $this->cacheTtl = self::seconds($params['cacheTtl'] ?? 60);
         $this->cacheKey = isset($params['cacheKey']) ? self::cacheKey($params['cacheKey']) : null;

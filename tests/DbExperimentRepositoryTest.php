@@ -133,8 +133,8 @@ final class DbExperimentRepositoryTest
     {
         $targeting = $this->repository->create(self::checkout())->experiment->targeting;
 
-        Assert::true($targeting?->matches(new AssignmentContext(attributes: ['device' => 'phone'])));
-        Assert::false($targeting->matches(new AssignmentContext(attributes: ['device' => 'desktop'])));
+        Assert::true($targeting?->matches(new AssignmentContext(attributes: ['device' => 'phone']), 'user-1'));
+        Assert::false($targeting->matches(new AssignmentContext(attributes: ['device' => 'desktop']), 'user-1'));
     }
 
     public function aDisabledExperimentIsCreatedAsADraft(): void
@@ -567,6 +567,26 @@ final class DbExperimentRepositoryTest
     /**
      * An empty table is an answer too: without it the table would be read on every request.
      */
+    /**
+     * A page that asks for one experiment does not pay for the others, and does not log them.
+     */
+    public function onlyTheRowThatIsAskedForIsDecoded(): void
+    {
+        $log = new SimpleLogger();
+        $repository = new DbExperimentRepository($this->db, logger: $log);
+        $repository->create(self::experiment('checkout'));
+        $repository->create(self::experiment('search'));
+        $this->damage('search', ['variants' => 'x']);
+
+        $definitions = $repository->getDefinitions();
+
+        Assert::same(array_keys($definitions), ['checkout', 'search']);
+        Assert::equals($definitions['checkout'](), self::experiment('checkout'));
+        Assert::same($log->getMessages(), []);
+        Assert::null($definitions['search']());
+        Assert::count($log->getMessages(), 1);
+    }
+
     public function anEmptyTableIsCachedToo(): void
     {
         $repository = new DbExperimentRepository($this->db, cache: new MemorySimpleCache());
@@ -1004,6 +1024,10 @@ final class DbExperimentRepositoryTest
         Assert::equals($repository->getExperiments(), [self::experiment('search')]);
         Assert::same($log->getMessages()[0]['message'], 'Row "" in the table of experiments is not a valid experiment and is left out: column "state" cannot be read');
         Assert::count($log->getMessages(), 1);
+
+        $cache->values['shop'] = [['name' => 5]];
+
+        Assert::same(array_keys($repository->getDefinitions()), ['']);
     }
 
     /**

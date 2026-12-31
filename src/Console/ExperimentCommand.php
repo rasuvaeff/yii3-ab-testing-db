@@ -25,9 +25,12 @@ use Symfony\Component\Console\Output\OutputInterface;
  */
 abstract class ExperimentCommand extends Command
 {
+    use CommandInput;
+
     public function __construct(protected readonly DbExperimentRepository $experiments)
     {
         parent::__construct();
+        $this->addActorOption();
     }
 
     abstract protected function change(InputInterface $input): ExperimentRecord|InvalidExperimentRecord;
@@ -93,32 +96,6 @@ abstract class ExperimentCommand extends Command
         );
     }
 
-    final protected function addRevisionArgument(string $description): void
-    {
-        $this->addArgument('revision', InputArgument::OPTIONAL, $description);
-    }
-
-    final protected function revision(InputInterface $input): ?int
-    {
-        $revision = self::text($input->getArguments()['revision'] ?? null);
-
-        return match (true) {
-            $revision === null => null,
-            preg_match('/^[1-9]\d{0,17}\z/', $revision) === 1 => (int) $revision,
-            default => throw new InvalidArgumentException(sprintf('Revision must be a number, got "%s"', $revision)),
-        };
-    }
-
-    final protected function argument(InputInterface $input, string $name): string
-    {
-        return self::text($input->getArguments()[$name] ?? null) ?? '';
-    }
-
-    final protected function option(InputInterface $input, string $name): ?string
-    {
-        return self::text($input->getOptions()[$name] ?? null);
-    }
-
     /**
      * @return array<array-key, mixed>
      */
@@ -130,10 +107,5 @@ abstract class ExperimentCommand extends Command
         return \is_array($value)
             ? $value
             : throw new InvalidArgumentException(sprintf('%s must be a JSON object, got: %s', $what, $json));
-    }
-
-    private static function text(mixed $value): ?string
-    {
-        return \is_scalar($value) ? (string) $value : null;
     }
 }
