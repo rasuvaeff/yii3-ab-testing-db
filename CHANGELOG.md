@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 4.1.0 — 2026-12-31
 
 Run `./yii migrate:up`: there is a new table, `ab_experiment_changes`. Until then changes
 are made as before, each with an error in the log that its history is not written.
