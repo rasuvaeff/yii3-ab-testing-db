@@ -26,7 +26,9 @@ use Rasuvaeff\Yii3AbTestingDb\Exception\ExperimentRunningException;
 use Rasuvaeff\Yii3AbTestingDb\Exception\RevisionConflictException;
 use Rasuvaeff\Yii3AbTestingDb\Internal\ChangeLog;
 use Rasuvaeff\Yii3AbTestingDb\Internal\ExperimentRow;
+use Rasuvaeff\Yii3AbTestingDb\Internal\QuietLogger;
 use Rasuvaeff\Yii3AbTestingDb\Internal\Settings;
+use Throwable;
 use Yiisoft\Db\Connection\ConnectionInterface;
 use Yiisoft\Db\Exception\IntegrityException;
 use Yiisoft\Db\Expression\Expression;
@@ -101,7 +103,7 @@ final readonly class DbExperimentRepository implements LazyExperimentProvider
         // of a fixed length, whatever the key is: a cache has to take 64 characters and no more
         $this->changingKey = 'ab-testing.changing.' . substr(hash('sha256', $this->cacheKey), 0, 16);
         $this->clock = $clock ?? new SystemClock();
-        $this->logger = $logger ?? new NullLogger();
+        $this->logger = new QuietLogger($logger ?? new NullLogger());
         $this->changes = new ChangeLog(
             db: $db,
             table: ($changesTable ?? new AbExperimentChangesTableName())->value,
@@ -408,7 +410,15 @@ final readonly class DbExperimentRepository implements LazyExperimentProvider
     {
         // first: the history opens a transaction, and changed() asks whether the caller has one
         $this->changed();
-        $row = $this->stored($name);
+
+        try {
+            $row = $this->stored($name);
+        } catch (Throwable $failure) {
+            $this->changes->missed($name, $action, $failure);
+
+            throw $failure;
+        }
+
         $this->changes->write($action, $row, $this->now(), $actor);
 
         return $row;
@@ -558,9 +568,13 @@ final readonly class DbExperimentRepository implements LazyExperimentProvider
             if ($this->db->getTransaction() instanceof TransactionInterface) {
                 $this->cache?->set($this->changingKey, true, $this->cacheTtl);
             }
+        } catch (Throwable) {
+            // without the marker a reader may cache the old rows once more, for cacheTtl
+        }
 
+        try {
             $this->cache?->delete($this->cacheKey);
-        } catch (Exception) {
+        } catch (Throwable) {
             // the change is saved, and what is cached expires on its own
         }
     }

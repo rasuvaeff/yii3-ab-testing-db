@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **Fixed:** a change that was made, but whose row could not be read again after it, was neither in the history nor
+  in the log. The logger gets an error now; the caller still gets the failure of the read (#48).
+- **Fixed:** a logger that throws no longer breaks the reading of the other experiments, no longer reports a saved
+  change as failed and no longer rolls `ab-testing:delete` back (#48).
+- **Fixed:** a change inside a transaction of yours drops the cached rows also when the cache did not take the marker
+  that turns it off, and a cache client that throws an `Error` no longer fails a saved change (#48).
+
 ## 4.1.0 — 2026-12-31
 
 Run `./yii migrate:up`: there is a new table, `ab_experiment_changes`. Until then changes

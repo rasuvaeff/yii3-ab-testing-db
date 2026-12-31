@@ -661,6 +661,46 @@ final class DbExperimentRepositoryTest
         Assert::same(array_keys($cache->getArrayCopy()), ['ab-testing.experiments.' . substr(hash('sha256', 'ab_experiments'), 0, 16), 'shop']);
     }
 
+    /**
+     * Without the marker the old rows must not stay as well.
+     */
+    public function theCachedRowsAreDroppedWhenTheMarkerIsNotWritten(): void
+    {
+        $this->repository->create(new Experiment('checkout', ['control' => 1], 'control'));
+        $cache = new RecordingCache();
+        $repository = new DbExperimentRepository($this->db, cache: $cache);
+        $repository->getExperiments();
+        Assert::count($cache->values, 1);
+        $cache->writable = false;
+
+        $this->db->transaction(static function () use ($repository): void {
+            $repository->disable('checkout');
+        });
+
+        Assert::same($cache->values, []);
+        $cache->writable = true;
+        Assert::false($repository->getExperiments()[0]->enabled);
+    }
+
+    /**
+     * The change is saved: a client that fails with an error of PHP does not undo it.
+     */
+    public function aCacheThatFailsWithAnErrorDoesNotFailTheChange(): void
+    {
+        $this->repository->create(new Experiment('checkout', ['control' => 1], 'control'));
+        $cache = new RecordingCache();
+        $cache->writable = false;
+        $cache->deletable = false;
+        $repository = new DbExperimentRepository($this->db, cache: $cache);
+
+        $this->db->transaction(static function () use ($repository): void {
+            $repository->disable('checkout');
+        });
+
+        Assert::same($this->repository->get('checkout')->revision, 2);
+        Assert::count($this->repository->history('checkout'), 2);
+    }
+
     public function aBrokenCacheIsNotAnError(): void
     {
         $repository = new DbExperimentRepository($this->db, cache: new BrokenCache());

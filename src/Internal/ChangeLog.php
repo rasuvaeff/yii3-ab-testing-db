@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace Rasuvaeff\Yii3AbTestingDb\Internal;
 
-use Exception;
 use Psr\Log\LoggerInterface;
 use Rasuvaeff\Yii3AbTestingDb\ExperimentChange;
 use Rasuvaeff\Yii3AbTestingDb\ExperimentChangeAction;
+use Throwable;
 use Yiisoft\Db\Connection\ConnectionInterface;
 use Yiisoft\Db\Query\Query;
 
@@ -48,12 +48,20 @@ final readonly class ChangeLog
                 'salt' => $row['salt'],
                 'targeting' => $row['targeting'],
             ])->execute());
-        } catch (Exception $failure) {
-            $this->logger->error(
-                'Experiment "{name}" is {action}, but the change is not in its history: {reason}',
-                ['name' => $row['name'], 'action' => $action->value, 'reason' => $failure->getMessage()],
-            );
+        } catch (Throwable $failure) {
+            $this->missed((string) $row['name'], $action, $failure);
         }
+    }
+
+    /**
+     * The change is made, and this is the only trace of it.
+     */
+    public function missed(string $name, ExperimentChangeAction $action, Throwable $failure): void
+    {
+        $this->logger->error(
+            'Experiment "{name}" is {action}, but the change is not in its history: {reason}',
+            ['name' => $name, 'action' => $action->value, 'reason' => $failure->getMessage()],
+        );
     }
 
     /**

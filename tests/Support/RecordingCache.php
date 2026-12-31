@@ -21,6 +21,10 @@ final class RecordingCache implements CacheInterface
 
     public bool $readable = true;
 
+    public bool $writable = true;
+
+    public bool $deletable = true;
+
     #[\Override]
     public function get(string $key, mixed $default = null): mixed
     {
@@ -30,6 +34,9 @@ final class RecordingCache implements CacheInterface
     #[\Override]
     public function set(string $key, mixed $value, \DateInterval|int|null $ttl = null): bool
     {
+        if (!$this->writable) {
+            throw new \TypeError('No cache');
+        }
         $this->values[$key] = $value;
         $this->written[] = [$key, $value, $ttl];
 
@@ -39,6 +46,9 @@ final class RecordingCache implements CacheInterface
     #[\Override]
     public function delete(string $key): bool
     {
+        if (!$this->deletable) {
+            throw new \TypeError('No cache');
+        }
         unset($this->values[$key]);
 
         return true;

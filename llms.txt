@@ -17,7 +17,7 @@ composer require rasuvaeff/yii3-ab-testing-db
 - Change experiments through the repository or the commands, not with SQL: they check the definition, raise the revision and drop the cache.
 - New weights or a new salt start a new count in the report.
 - The commands check no rights.
-- The history is written after a change and never stops it: without its table (`migrate:up` of 4.1 not run) the change is made and the PSR-3 log gets an error.
+- The history is written after a change and never stops it: without its table (`migrate:up` of 4.1 not run) the change is made and the PSR-3 log gets an error. The same error is logged when the row cannot be read again after a change: the method throws, the change is made. A logger or a cache that throws never fails a change.
 - Delete a test after it is gone from the code: `assign()` throws `UnknownExperimentException` for it. The same name, weights, salt and targeting later is the same allocation, with the old events in its report.
 - A row that is not a valid experiment (edited by hand, or stored by a version that allowed more) does not break the others: the application does not get it, `assign()` of the core throws `UnknownExperimentException` for it, and the reason is in `ab-testing:list`, in the PSR-3 log and in `get()`. `disable`/`enable` work on it, `update` replaces it, `reweight`/`target` refuse.
 - `enable()`/`disable()` without a revision are never refused. `reweight()`/`target()` without one take the revision they read and are refused with `RevisionConflictException` when somebody changes the experiment in that moment.
